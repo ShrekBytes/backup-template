@@ -32,7 +32,7 @@ take_lock() {
     mkdir -p "$STATUS" "$BACKUPS"
     exec 9>"$STATUS/lock"
     flock -n 9 && return
-    say "Waiting for another job on this app to finish (15 minutes at most)..."
+    say "Waiting for another job on this app to finish (15 minutes at most)..." >&2
     flock -w 900 9 || die "another job on this app is still running"
 }
 
@@ -90,6 +90,55 @@ label_of() { [[ "$1" == ????-??-??_??-??-??_* ]] && printf '%s' "${1:20}"; retur
 
 check_files() { (cd "$1" && sha256sum --check --quiet SHA256SUMS); }
 
+# Reads whole tar files, and checks every SQLite database inside them, except those
+# listed in SKIP_CHECK in settings.conf.
+check_tars() {   # check_tars <file>...; prints a description in a few words
+    SKIP_CHECK="${SKIP_CHECK:-}" python3 - "$@" <<'PY'
+import fnmatch, os, shutil, sqlite3, sys, tarfile, tempfile
+
+def check(path):
+    try:
+        db = sqlite3.connect(path)
+        try:
+            return db.execute("PRAGMA integrity_check").fetchone()[0]
+        finally:
+            db.close()
+    except sqlite3.Error as error:
+        # It needs an add-on that only the app has, so it cannot be checked here.
+        return "skipped" if str(error).startswith(("no such", "unknown tokenizer")) else str(error)
+
+files = databases = 0
+skip = os.environ["SKIP_CHECK"].split()
+try:
+    for path in sys.argv[1:]:
+        with tarfile.open(path) as tar:
+            members = {m.name: m for m in tar if m.isfile()}
+            if not members:
+                print(f"WARNING: {os.path.basename(path)} has no files. Is that volume used?", file=sys.stderr)
+            for name, member in members.items():
+                files += 1
+                if tar.extractfile(member).read(16) != b"SQLite format 3\0":
+                    continue
+                if any(fnmatch.fnmatch(name.removeprefix("./"), pattern) for pattern in skip):
+                    continue
+                with tempfile.TemporaryDirectory() as folder:
+                    for end in ("", "-wal"):   # -wal holds the newest changes
+                        if name + end in members:
+                            with open(os.path.join(folder, "db" + end), "wb") as copy:
+                                shutil.copyfileobj(tar.extractfile(members[name + end]), copy)
+                    result = check(os.path.join(folder, "db"))
+                if result not in ("ok", "skipped"):
+                    sys.exit(f"database {name} is damaged: {result}\n"
+                             "If the app does not need it, add it to SKIP_CHECK in system/settings.conf.")
+                databases += result == "ok"
+except (OSError, EOFError, tarfile.TarError) as error:
+    sys.exit(f"cannot read the backup: {error!r}")
+if not files:
+    sys.exit("the backup contains no files (is the app still empty?)")
+print(f"{files} files, {databases} SQLite databases checked")
+PY
+}
+
 check_label() {
     [[ -z "$1" || "$1" =~ ^[a-z0-9-]+$ ]] || die "a label may only use a-z, 0-9 and -"
 }
@@ -97,16 +146,16 @@ check_label() {
 make_local_backup() {   # make_local_backup [label]; sets NEW_BACKUP
     local label="${1:-}" work summary free_mb
     check_label "$label"
-    free_mb=$(df -Pm "$BACKUPS" | awk 'NR == 2 { print $4 }')
+    rm -rf -- "${BACKUPS:?}"/.unfinished-*   # first, as one may have filled the disk
+    free_mb=$(df -Pk "$BACKUPS" | awk 'NR == 2 { print int($4 / 1024) }')
     (( free_mb >= MIN_FREE_MB )) || die "only ${free_mb} MB of disk space left"
 
-    rm -rf -- "${BACKUPS:?}"/.unfinished-*
     NEW_BACKUP="$(date +%F_%H-%M-%S)${label:+_$label}"
     work="$BACKUPS/.unfinished-$NEW_BACKUP"
     mkdir "$work" || die "cannot create $work"
 
-    app_dump "$work" || die "could not copy the data out of $APP_NAME"
-    summary=$(app_verify "$work") || die "the new backup failed verification"
+    app_dump "$work" || { rm -rf -- "$work"; die "could not copy the data out of $APP_NAME"; }
+    summary=$(app_verify "$work") || { rm -rf -- "$work"; die "the new backup failed verification"; }
     {
         say "App:      $APP_NAME"
         say "Created:  $(date '+%F %H:%M:%S %Z')"

@@ -13,6 +13,7 @@ Everyday
   backup [label]      back up now, here and to the cloud
   start|stop|restart  start or stop the app
   restore [name]      replace the data with a backup (default: the newest)
+                      --yes: do not ask    --skip-safety-copy: do not save first
   update <version>    back up, then move to another version (see README.md)
 
 Backups
@@ -35,8 +36,8 @@ cmd_status() {
     [[ ! -e "$STATUS/unfinished" ]] || say "  PROBLEM: $(cat "$STATUS/unfinished")"
     problem=$(find_problem); [[ -z "$problem" ]] || say "  PROBLEM: $problem"
     say "  Last local backup:  $(last_done local)"
-    say "  Last cloud backup:  $(last_done cloud)"
-    say "  Last cloud test:    $(last_done test-cloud)"
+    say "  Last cloud backup:  $([[ "$CLOUD_BACKUP" == no ]] && echo 'OFF (CLOUD_BACKUP=no)' || last_done cloud)"
+    say "  Last $TEST_SOURCE test:    $(last_done "test-$TEST_SOURCE")"
     say "  Alerts:             $([[ -n "$ALERT_URL" ]] && echo on || echo 'OFF (set ALERT_URL in system/settings.conf)')"
     for timer in "$FOLDER"/system/timers/*.timer; do
         timer="${timer##*/}"; unit="${timer%.timer}"
@@ -204,7 +205,7 @@ cmd_schedule() {
     if cloud_ready; then
         load_cloud_settings
         host=$(last_cloud_computer)
-        [[ -z "$host" || "$host" == "$(hostname)" ]] ||
+        [[ -z "$host" || "$host" == "$HOSTNAME" ]] ||
             confirm "The last cloud backup came from another computer ($host). Turn its schedule off first."
     fi
     for file in "$FOLDER"/system/timers/*; do link "$TIMER_DIR/${file##*/}" "$file"; done
@@ -227,7 +228,7 @@ cmd_install() {
     app_install
     say "$APP_NAME is running."
     [[ "$(loginctl show-user "$USER" -p Linger --value)" == yes ]] ||
-        warn "to start it at boot without logging in, run: sudo loginctl enable-linger $USER"
+        warn "so that the app and its backups run without logging in, run: sudo loginctl enable-linger $USER"
     for file in "$FOLDER"/system/timers/*.timer; do
         systemctl --user is-active --quiet "${file##*/}" && continue
         say "Automatic backups are off. Restore your data first if needed, then run: ./app schedule on"
@@ -246,6 +247,7 @@ cmd_uninstall() {
         rm -f -- "$TIMER_DIR/${file##*/}"
         systemctl --user reset-failed "${file##*/}" 2>/dev/null
     done
+    rm -f -- "$STATUS/schedule-on"
     systemctl --user daemon-reload
     say "$APP_NAME is stopped and unlinked. Nothing in this folder was deleted."
 }

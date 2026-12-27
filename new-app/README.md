@@ -3,7 +3,7 @@
 TODO: one sentence on what it is for, and its address.
 
 It is one container, run by Podman as a normal user, not root.
-Source and releases: <TODO>
+Source and releases: TODO
 
 **Needs:** `podman`, `restic`, `python3`, `curl`, and for the web address `cloudflared`.
 
@@ -42,7 +42,9 @@ so copying the folder does not copy today's data. Run `./app backup` first.
 journalctl --user -u myapp -n 100   # logs
 ```
 
-The app stops for a few seconds during each backup.
+After a change in `system/container/` or `.env`, run `./app restart`.
+
+The app stops for a few seconds during each backup, longer if it has a lot of data.
 
 ## Update
 
@@ -57,11 +59,11 @@ prints how to go back.
 
 ## Web address
 
-The app only listens on this computer, at `127.0.0.1:8000`. Cloudflare Tunnel makes
+The app only listens on this computer, at `127.0.0.1:8000` (TODO: the real port). Cloudflare Tunnel makes
 it public. The tunnel is managed on the Cloudflare website, under Zero Trust:
 
 ```
-TODO.example.com  ->  http://localhost:8000
+TODO.example.com  ->  http://localhost:8000   (TODO: the real port)
 ```
 
 On a new computer, install `cloudflared` with the tunnel token from that website.

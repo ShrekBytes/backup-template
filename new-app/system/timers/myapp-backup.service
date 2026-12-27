@@ -1,7 +1,8 @@
 [Unit]
 Description=Back up My App (local and cloud)
-Wants=network-online.target
-After=network-online.target myapp.service
+# Podman's own unit: network-online.target does not exist for a normal user.
+Wants=podman-user-wait-network-online.service
+After=podman-user-wait-network-online.service myapp.service
 # If it fails, try again every 30 minutes, 3 times at most.
 StartLimitIntervalSec=3h
 StartLimitBurst=4

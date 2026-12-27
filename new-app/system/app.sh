@@ -45,7 +45,6 @@ app_install() {
     chmod 600 "$FOLDER/.env"
     # Linking the folder, not the files, is what lets Podman find ../../.env.
     link "$PODMAN_LINK" "$FOLDER/system/container"
-    systemctl --user daemon-reload
     app_start
 }
 
@@ -58,6 +57,7 @@ app_uninstall() {
 }
 
 app_start() {
+    systemctl --user daemon-reload   # picks up changes in system/container/
     systemctl --user start "$SERVICE" 9>&- && wait_until_answering ||
         die "$APP_NAME did not start: journalctl --user -u $SERVICE -n 50"
 }
@@ -88,14 +88,15 @@ wait_until_answering() {   # wait_until_answering [container]
 # ---- Backups --------------------------------------------------------------
 
 # Copy the live data into folder $1. The app is started again even if this is cut
-# off; if that is impossible, the note "paused" makes the next backup start it.
+# off; if that is impossible, the note "paused" makes the next backup start it. The copy
+# still counts then, so a broken app can be saved before a restore.
 app_dump() (
     case "$(systemctl --user is-active "$SERVICE")" in
         inactive|failed) [[ -e "$STATUS/paused" ]] || resume=no ;;   # stopped on purpose
     esac
     if [[ "${resume:-yes}" == yes ]]; then
         touch "$STATUS/paused"
-        trap 'rc=$?; trap - EXIT; app_start; rm -f -- "$STATUS/paused"; exit "$rc"' EXIT
+        trap 'rc=$?; trap - EXIT; (app_start) && rm -f -- "$STATUS/paused"; exit "$rc"' EXIT
         trap 'exit 1' INT TERM HUP
     fi
     app_stop || exit 1
@@ -106,42 +107,17 @@ app_dump() (
 
 volume_path() { podman volume inspect --format '{{.Mountpoint}}' "$1"; }
 
-app_verify() {   # check the data in folder $1 and describe it in a few words
-    python3 - "$1/$DATA_FILE" <<'PY'
-import os, shutil, sqlite3, sys, tarfile, tempfile
+app_verify() { check_tars "$1/$DATA_FILE"; }   # check the data in folder $1 and describe it
 
-files = databases = 0
-try:
-    with tarfile.open(sys.argv[1]) as tar:
-        members = {m.name: m for m in tar if m.isfile()}
-        for name, member in members.items():
-            files += 1
-            if tar.extractfile(member).read(16) != b"SQLite format 3\0":
-                continue
-            with tempfile.TemporaryDirectory() as folder:
-                for end in ("", "-wal"):   # -wal holds the newest changes
-                    if name + end in members:
-                        with open(os.path.join(folder, "db" + end), "wb") as copy:
-                            shutil.copyfileobj(tar.extractfile(members[name + end]), copy)
-                db = sqlite3.connect(os.path.join(folder, "db"))
-                result = db.execute("PRAGMA integrity_check").fetchone()[0]
-                db.close()
-            if result != "ok":
-                sys.exit(f"database {name} is damaged: {result}")
-            databases += 1
-except (OSError, EOFError, tarfile.TarError, sqlite3.Error) as error:
-    sys.exit(f"cannot read the backup: {error!r}")
-if not files:
-    sys.exit("the backup contains no files (is the app still empty?)")
-print(f"{files} files, {databases} SQLite databases checked")
-PY
-}
-
-# Is there anything worth saving? Any file at all counts.
+# Is there anything worth saving? Any file at all counts. If Podman cannot
+# tell, this says "not empty", so a restore never skips the safety copy by mistake.
 app_is_empty() {
-    local path
-    podman volume exists "$VOLUME" || return 0
-    path="$(volume_path "$VOLUME")" && [[ -z "$(podman unshare find "$path" -type f -print -quit)" ]]
+    local path file
+    podman volume exists "$VOLUME"
+    case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac   # 1 means there is no volume
+    path="$(volume_path "$VOLUME")" || return 1
+    file="$(podman unshare find "$path" -type f -print -quit)" || return 1
+    [[ -z "$file" ]]
 }
 
 fill_volume() {   # fill_volume <volume> <folder with a backup>

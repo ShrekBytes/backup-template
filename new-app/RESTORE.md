@@ -1,5 +1,7 @@
 # Backup and restore
 
+Run the commands on this page in `bash`; other shells, such as fish, may refuse some.
+
 - **When:** every day at 13:15 and 19:15.
 - **Where:** in `backups/` in this folder, and encrypted in the cloud. The cloud
   copy holds the whole folder except `.restic-env`, the keys that unlock it.
@@ -20,7 +22,7 @@
 All current data is replaced. It is saved first as a backup ending in
 `_pre-restore`, so you can go back.
 
-If a restore or update is cut off, for example by a power cut, the app refuses to
+If a restore is cut off, for example by a power cut, the app refuses to
 start or back up incomplete data. Run `./app restore` again.
 
 If the app is too broken to save first, add `--skip-safety-copy`.
@@ -30,9 +32,9 @@ If the app is too broken to save first, add `--skip-safety-copy`.
 You need the five values from `.restic-env` that you saved outside the old computer.
 Keep a copy of this section with them.
 
-1. Use Ubuntu 26.04 or newer (or another Linux with Podman 5) and a normal user, not
-   root. Install `restic`, `podman`, `python3` and `curl`. Then run
-   `sudo loginctl enable-linger $USER`, so that apps start without logging in.
+1. Use Linux with systemd and a normal user, not root. Install `restic`, `python3`,
+   `curl`, and Podman or Docker, whichever the app uses. Then run
+   `sudo loginctl enable-linger $USER`, so that apps and backups run without logging in.
 2. Make an empty folder, anywhere, with any name, and go into it.
 3. Create `.restic-env` with the five values:
    ```sh
