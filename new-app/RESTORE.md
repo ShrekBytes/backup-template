@@ -33,8 +33,8 @@ You need the five values from `.restic-env` that you saved outside the old compu
 Keep a copy of this section with them.
 
 1. Use Linux with systemd and a normal user, not root. Install `restic`, `python3`,
-   `curl`, and Podman or Docker, whichever the app uses. Then run
-   `sudo loginctl enable-linger $USER`, so that apps and backups run without logging in.
+   `curl` and `podman`. Then run `sudo loginctl enable-linger $USER`, so that apps and
+   backups run without logging in.
 2. Make an empty folder, anywhere, with any name, and go into it.
 3. Create `.restic-env` with the five values:
    ```sh

@@ -1,25 +1,20 @@
 # Template for self-hosted apps with backups
 
-A way to run self-hosted apps on Linux with Podman or Docker, with tested backups on the
-computer and in the cloud. Every app gets the same layout and the same commands. To add
-an app, copy `new-app/` and follow the steps below.
+A way to run self-hosted apps on Linux with Podman, with tested backups on the computer
+and in the cloud. Podman runs without root. Every app gets the same layout and the same
+commands. To add an app, copy `new-app/` and follow the steps below.
 
-| Your app | Use |
-| --- | --- |
-| One container, all data in one volume | Podman: `new-app/` as it is |
-| Several containers, or a separate database | Docker: `new-app/` plus the files in `docker/` |
+It is made for apps with **one container that keeps all its data in one volume**. An app
+with several containers or a separate database needs its own `system/app.sh` first.
 
-Both can be used on the same computer. If you have the choice, prefer Podman: it runs
-without root.
-
-**Install first:** Podman, or Docker and Docker Compose. Also `restic`, `python3` and
-`curl`. For Docker, your user must be in the `docker` group.
+**Install first:** `podman`, `restic`, `python3` and `curl`.
 
 ## If you are an AI assistant
 
 When asked to set up an app with this template:
 
-1. Choose Podman or Docker from the table above, unless the user already chose.
+1. Check that the app can run as one container with one data volume. If it cannot, tell
+   the user before you start.
 2. Follow "Add a new app" below from step 1 to 10. Make the app folder next to this one,
    and do not change this one.
 3. Do everything yourself except what needs the user: anything with `sudo`, the first
@@ -28,8 +23,7 @@ When asked to set up an app with this template:
    passwords in the chat: let the user put them in the files.
 4. Run every check in step 9 and report the real results, including what you skipped.
 
-Never print the contents of `.env` or `.restic-env`, also not with
-`docker compose config`. Do not touch other apps. Before
+Never print the contents of `.env` or `.restic-env`. Do not touch other apps. Before
 changing an app that has data, back it up.
 
 ## Overview
@@ -65,7 +59,7 @@ system/          rarely needed
 .status/         made by the scripts, not backed up
 ```
 
-The live data is in Podman or Docker volumes, not in the folder. `./app backup` copies it in.
+The live data is in a Podman volume, not in the folder. `./app backup` copies it in.
 
 ## Rules
 
@@ -96,20 +90,13 @@ on this page are for `bash`; in another shell, such as fish, type `bash` first.
 ```bash
 name=vaultwarden; title="Vaultwarden"
 cp -r backup-template/new-app "$name"
-# Only for Docker, the next two lines:
-rm "$name"/system/container/*
-cp -r backup-template/docker/. "$name"/
-# For both:
 cd "$name"
 for f in system/*/myapp*; do mv "$f" "${f/myapp/$name}"; done
 grep -rlE 'myapp|My App' . | xargs sed -i "s/My App/$title/g; s/myapp/$name/g"
 ```
 
 **2. Fill in `system/container/`:** image and version, data folder, a free port
-(`ss -ltn` shows the used ones). For Docker, move the services from the app's own
-`compose.yaml` into this one, and keep every folder with data in a named volume. A
-password that several services need goes in `.env`, and `${NAME}` in `compose.yaml`.
-Write versions out in full, without variables.
+(`ss -ltn` shows the used ones).
 
 **Check the size.** Every backup is a full copy, and about 30 are kept. If the app will
 hold more than a few GB, lower the `KEEP_` values in `system/settings.conf`, and raise
@@ -120,12 +107,10 @@ Sunday test also needs as much free space as `backups/` takes, for a short time.
 healthy, not just a page that always answers. The scripts open it on the first port in
 `system/container/` and wait 90 seconds at most. A redirect counts as healthy.
 
-- Podman: put settings in `.env`, not in the `.container` file. If something must go there
-  (`User=`, `Exec=`), add it to `app_try` as well; the test stops with a message until
-  you do. For more than one volume, use Docker.
-- Docker: set `WEB_SERVICE` to the service that people open. The scripts refuse
-  most setups that a backup would miss, but check yourself that every data folder of the
-  app has a volume at the right path.
+Put settings in `.env`, not in the `.container` file. If something must go there
+(`User=`, `Exec=`), add it to `app_try` as well; the test stops with a message until you
+do. Check yourself that the volume covers every folder where the app keeps data: anything
+outside it is not backed up.
 
 **4. Create `.env`** with the app's settings, one `NAME=value` per line and no
 quotes, then `chmod 600 .env`. It must exist, even if it is empty. For new passwords use
@@ -186,7 +171,7 @@ on another computer. Do not run `./app schedule on` there.
 
 ## If the app must not stop
 
-Both versions stop the app while they copy its data: usually seconds, longer for a lot of
+A backup stops the app while it copies the data: usually seconds, longer for a lot of
 data. The copy is then always consistent, also for databases.
 
 If that does not suit the app, change `system/app.sh`: use the database's own backup tool
