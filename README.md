@@ -113,15 +113,16 @@ Write versions out in full, without variables.
 
 **Check the size.** Every backup is a full copy, and about 30 are kept. If the app will
 hold more than a few GB, lower the `KEEP_` values in `system/settings.conf`, and raise
-`TimeoutStartSec` in `system/timers/`, which stops a backup or test after 1 hour.
+`TimeoutStartSec` in `system/timers/`, which stops a backup or test after 1 hour. The
+Sunday test also needs as much free space as `backups/` takes, for a short time.
 
 **3. Check `system/app.sh`.** Set `CHECK_PATH` to a page that only works when the app is
 healthy, not just a page that always answers. The scripts open it on the first port in
 `system/container/` and wait 90 seconds at most. A redirect counts as healthy.
 
 - Podman: put settings in `.env`, not in the `.container` file. If something must go there
-  (`User=`, `Exec=`, a second volume), add it to `app_try` as well; the test stops with
-  a message until you do.
+  (`User=`, `Exec=`), add it to `app_try` as well; the test stops with a message until
+  you do. For more than one volume, use Docker.
 - Docker: set `WEB_SERVICE` to the service that people open. The scripts refuse
   most setups that a backup would miss, but check yourself that every data folder of the
   app has a volume at the right path.

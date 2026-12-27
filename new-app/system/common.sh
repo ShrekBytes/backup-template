@@ -122,13 +122,13 @@ try:
                 if any(fnmatch.fnmatch(name.removeprefix("./"), pattern) for pattern in skip):
                     continue
                 with tempfile.TemporaryDirectory() as folder:
-                    for end in ("", "-wal"):   # -wal holds the newest changes
+                    for end in ("", "-wal", "-journal"):   # these hold unfinished changes
                         if name + end in members:
                             with open(os.path.join(folder, "db" + end), "wb") as copy:
                                 shutil.copyfileobj(tar.extractfile(members[name + end]), copy)
                     result = check(os.path.join(folder, "db"))
                 if result not in ("ok", "skipped"):
-                    sys.exit(f"database {name} is damaged: {result}\n"
+                    sys.exit(f"database {name.removeprefix('./')} is damaged: {result}\n"
                              "If the app does not need it, add it to SKIP_CHECK in system/settings.conf.")
                 databases += result == "ok"
 except (OSError, EOFError, tarfile.TarError) as error:

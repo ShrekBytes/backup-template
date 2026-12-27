@@ -35,7 +35,7 @@ compose_in() {   # compose_in <app folder> <arguments>
     # Errors only: Compose warns about every $ sign in .env, each time. The backup's own
     # cloud keys must not replace settings of the app that have the same name.
     env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION \
-        docker --log-level error compose --progress quiet --env-file "$1/.env" -f "$1/system/container/compose.yaml" "${@:2}"
+        docker --log-level error compose --progress quiet -p "$PROJECT" --env-file "$1/.env" -f "$1/system/container/compose.yaml" "${@:2}"
 }
 
 # Answers questions about compose.yaml. The output of "test" contains passwords.
