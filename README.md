@@ -5,7 +5,8 @@ and in the cloud. Podman runs without root. Every app gets the same layout and t
 commands. To add an app, copy `new-app/` and follow the steps below.
 
 It is made for apps with **one container that keeps all its data in one volume**. An app
-with several containers or a separate database needs its own `system/app.sh` first.
+with several containers or a separate database needs its own `system/app.sh` first: see
+"If the app does not fit" below.
 
 **Install first:** `podman`, `restic`, `python3` and `curl`.
 
@@ -144,7 +145,6 @@ Then create the empty cloud backup, once: `( . ./.restic-env; restic init )`
 **7. Start it:** `sudo loginctl enable-linger $USER` (once per computer, so that apps and
 backups run without logging in), then `./app install`. Set up the app's first user. Then
 turn off public sign-up, unless strangers should be able to register.
-After a change in `system/container/` or `.env`, run `./app restart`.
 
 **8. Alerts.** Create a check at <https://healthchecks.io>, period 1 day, grace time
 3 hours, or 12 hours if the computer is not always on. Put its address in `ALERT_URL` in
@@ -160,26 +160,24 @@ backup clears it.
 ```
 
 Before you rely on the app, also follow "Start again on a new computer" in `RESTORE.md`
-on another computer. Do not run `./app schedule on` there.
+on another computer, but stop after step 9: the rest is only for a real move.
 
 **10. Finish:**
 
 - `./app schedule on`, then `./app status` must show everything working.
 - Fill in every `TODO` in `README.md`.
-- Add the web address in Cloudflare Tunnel.
+- Add a route for the web address in your Cloudflare Tunnel.
 - `git init`, `git add -A`, and check with `git status` that `.env`, `.restic-env`
   and `backups/` are not listed. Then commit.
 
-## If the app must not stop
+## If the app does not fit
 
 A backup stops the app while it copies the data: usually seconds, longer for a lot of
-data. The copy is then always consistent, also for databases.
-
-If that does not suit the app, change `system/app.sh`: use the database's own backup tool
-in `app_dump`, and load the result in `app_load` (`pg_dump` for PostgreSQL, `mariadb-dump`
-for MariaDB, `.backup` for SQLite). Never copy the files of a running database. Also copy
-what the database does not contain: uploaded files, and keys the app needs to read its
-data.
+data. If the app must not stop, or has a separate database, change `system/app.sh`: use
+the database's own backup tool in `app_dump`, and load the result in `app_load`
+(`pg_dump` for PostgreSQL, `mariadb-dump` for MariaDB, `.backup` for SQLite). Never copy
+the files of a running database. Also copy what the database does not contain: uploaded
+files, and keys the app needs to read its data.
 
 Call `data_unfinished` before replacing data and `data_complete` after, unless the app
 replaces it in one step. In `app_try`, put `--label "$TEST_LABEL"` on everything you

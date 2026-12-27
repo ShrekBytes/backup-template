@@ -5,8 +5,9 @@ Run the commands on this page in `bash`; other shells, such as fish, may refuse 
 - **When:** every day at 13:15, unless changed in `system/timers/`.
 - **Where:** in `backups/` in this folder, and encrypted in the cloud. The cloud
   copy holds the whole folder except `.restic-env`, the keys that unlock it.
-- **Kept:** everything for 3 days, then 14 daily, 8 weekly and 12 monthly. Backups
-  you name yourself (`./app backup my-name`) stay until you delete them.
+- **Kept**, unless changed in `system/settings.conf`: everything for 3 days, then
+  14 daily, 8 weekly and 12 monthly. Backups you name yourself
+  (`./app backup my-name`) stay until you delete them.
 - **Deleted from the cloud by accident:** recoverable only if the bucket keeps old
   versions. On Backblaze the setting is "Keep prior versions for this number of days".
 - **Tested:** every Sunday the cloud copy is downloaded and started for real.
@@ -54,7 +55,7 @@ Keep a copy of this section with them.
     longer runs this app.
 
 Then see "Web address" in `README.md` to point the address at the new computer. If
-the old computer still works, first run `./app uninstall` and stop `cloudflared` there.
+the old computer still works, first run `./app uninstall` there.
 
 ## Get something older from the cloud
 

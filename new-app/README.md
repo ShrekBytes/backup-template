@@ -25,9 +25,6 @@ In `system/`: `settings.conf` (how many backups to keep, alerts), `container/`
 (version, port, data volume), `timers/` (when backups run), `common.sh` (same in
 every app) and `app.sh` (the part specific to this app).
 
-Changes to these files are recorded with git, except passwords and backups. See
-them with `git log` and `git diff`.
-
 The folder can be anywhere. If you move it, run `./app install` and
 `./app schedule on` again.
 
@@ -54,19 +51,22 @@ Read the release notes first, then:
 ./app update <version>
 ```
 
-This backs up, downloads that version and restarts the app. If it fails, the script
+This downloads that version, backs up and restarts the app. If it fails, the script
 prints how to go back.
 
 ## Web address
 
-The app only listens on this computer, at `127.0.0.1:8000` (TODO: the real port). Cloudflare Tunnel makes
-it public. The tunnel is managed on the Cloudflare website, under Zero Trust:
+The app only listens on this computer. Cloudflare Tunnel makes it public. One tunnel
+serves all apps on a computer, with one route per app. It is managed on the Cloudflare
+website, under Zero Trust:
 
 ```
 TODO.example.com  ->  http://localhost:8000   (TODO: the real port)
 ```
 
-On a new computer, install `cloudflared` with the tunnel token from that website.
+If a new computer replaces this one, install `cloudflared` there with the same tunnel
+token, and stop it here. To move only this app, give the new computer its own tunnel and
+move this address to it.
 
 ## Settings (`.env`)
 

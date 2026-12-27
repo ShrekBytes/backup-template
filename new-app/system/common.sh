@@ -36,10 +36,6 @@ take_lock() {
     flock -w 900 9 || die "another job on this app is still running"
 }
 
-# Stops an automatic start that is in progress, so that you do not have to wait for
-# it. Only for apps that have one; those replace this function in system/app.sh.
-app_make_way() { :; }
-
 # An old copy of the folder must not take over the running app.
 # INSTALL_LINK, set in system/app.sh, is a link that "./app install" makes.
 require_installed_here() {
@@ -49,13 +45,12 @@ require_installed_here() {
         die "$APP_NAME runs from another folder ($owner). Use ./app there."
 }
 
-# While a restore or update is replacing the data, this note exists. If the work is
-# cut off, the note stays, and nothing starts or backs up half-finished data.
-data_unfinished() {   # data_unfinished restore|update [what to do about it]
-    printf '%s\n' "the last $1 did not finish, so the data is incomplete." \
-        "${2:-Run: ./app restore}" > "$STATUS/unfinished"
+# While a restore is replacing the data, this note exists. If the work is cut off,
+# the note stays, and nothing starts or backs up half-finished data.
+data_unfinished() {
+    say "the last restore did not finish, so the data is incomplete. Run: ./app restore" > "$STATUS/unfinished"
 }
-data_complete()   { rm -f -- "$STATUS/unfinished"; }
+data_complete() { rm -f -- "$STATUS/unfinished"; }
 require_complete_data() {
     [[ ! -e "$STATUS/unfinished" ]] || die "$(cat "$STATUS/unfinished")"
 }
@@ -86,13 +81,11 @@ list_backups() {   # newest first
     done | sort -r
 }
 
-label_of() { [[ "$1" == ????-??-??_??-??-??_* ]] && printf '%s' "${1:20}"; return 0; }
-
 check_files() { (cd "$1" && sha256sum --check --quiet SHA256SUMS); }
 
-# Reads whole tar files, and checks every SQLite database inside them, except those
+# Reads the whole tar file, and checks every SQLite database inside it, except those
 # listed in SKIP_CHECK in settings.conf.
-check_tars() {   # check_tars <file>...; prints a description in a few words
+check_tar() {   # check_tar <file>; prints a description in a few words
     SKIP_CHECK="${SKIP_CHECK:-}" python3 - "$@" <<'PY'
 import fnmatch, os, shutil, sqlite3, sys, tarfile, tempfile
 
@@ -110,27 +103,24 @@ def check(path):
 files = databases = 0
 skip = os.environ["SKIP_CHECK"].split()
 try:
-    for path in sys.argv[1:]:
-        with tarfile.open(path) as tar:
-            members = {m.name: m for m in tar if m.isfile()}
-            if not members:
-                print(f"WARNING: {os.path.basename(path)} has no files. Is that volume used?", file=sys.stderr)
-            for name, member in members.items():
-                files += 1
-                if tar.extractfile(member).read(16) != b"SQLite format 3\0":
-                    continue
-                if any(fnmatch.fnmatch(name.removeprefix("./"), pattern) for pattern in skip):
-                    continue
-                with tempfile.TemporaryDirectory() as folder:
-                    for end in ("", "-wal", "-journal"):   # these hold unfinished changes
-                        if name + end in members:
-                            with open(os.path.join(folder, "db" + end), "wb") as copy:
-                                shutil.copyfileobj(tar.extractfile(members[name + end]), copy)
-                    result = check(os.path.join(folder, "db"))
-                if result not in ("ok", "skipped"):
-                    sys.exit(f"database {name.removeprefix('./')} is damaged: {result}\n"
-                             "If the app does not need it, add it to SKIP_CHECK in system/settings.conf.")
-                databases += result == "ok"
+    with tarfile.open(sys.argv[1]) as tar:
+        members = {m.name: m for m in tar if m.isfile()}
+        for name, member in members.items():
+            files += 1
+            if tar.extractfile(member).read(16) != b"SQLite format 3\0":
+                continue
+            if any(fnmatch.fnmatch(name.removeprefix("./"), pattern) for pattern in skip):
+                continue
+            with tempfile.TemporaryDirectory() as folder:
+                for end in ("", "-wal", "-journal"):   # these hold unfinished changes
+                    if name + end in members:
+                        with open(os.path.join(folder, "db" + end), "wb") as copy:
+                            shutil.copyfileobj(tar.extractfile(members[name + end]), copy)
+                result = check(os.path.join(folder, "db"))
+            if result not in ("ok", "skipped"):
+                sys.exit(f"database {name.removeprefix('./')} is damaged: {result}\n"
+                         "If the app does not need it, add it to SKIP_CHECK in system/settings.conf.")
+            databases += result == "ok"
 except (OSError, EOFError, tarfile.TarError) as error:
     sys.exit(f"cannot read the backup: {error!r}")
 if not files:
@@ -145,7 +135,6 @@ check_label() {
 
 make_local_backup() {   # make_local_backup [label]; sets NEW_BACKUP
     local label="${1:-}" work summary free_mb
-    check_label "$label"
     rm -rf -- "${BACKUPS:?}"/.unfinished-*   # first, as one may have filled the disk
     free_mb=$(df -Pk "$BACKUPS" | awk 'NR == 2 { print int($4 / 1024) }')
     (( free_mb >= MIN_FREE_MB )) || die "only ${free_mb} MB of disk space left"
@@ -162,15 +151,13 @@ make_local_backup() {   # make_local_backup [label]; sets NEW_BACKUP
         say "Version:  $(app_version)"
         say "Contents: $summary"
     } > "$work/info.txt"
-    (cd "$work" && sha256sum -- * > "$STATUS/sums" && mv "$STATUS/sums" SHA256SUMS) \
-        || die "could not write checksums"
+    (cd "$work" && sha256sum -- * > SHA256SUMS) || die "could not write checksums"
     mv -- "$work" "$BACKUPS/$NEW_BACKUP" || die "could not finish the backup"
     say "Local backup OK: backups/$NEW_BACKUP ($summary)"
 }
 
 # Same rule as the cloud copy, plus the newest KEEP_SAFETY_COPIES automatic
 # safety copies. Backups you named yourself are never removed.
-# DRY_RUN=1 only prints what would be removed.
 prune_local_backups() {
     local name day week month recent keep newest=1 safety=0 days=0 weeks=0 months=0
     local -A seen=()
@@ -179,7 +166,7 @@ prune_local_backups() {
         keep=$newest; newest=0
         day=${name:0:10}; month=${name:0:7}; week=$(date -d "$day" +%G-W%V)
         [[ "$name" > "$recent" ]] && keep=1
-        case "$(label_of "$name")" in
+        case "${name:20}" in   # the label
             '') ;;
             pre-update|pre-restore)
                 if (( safety < KEEP_SAFETY_COPIES )); then keep=1; safety=$((safety + 1)); fi ;;
@@ -196,7 +183,7 @@ prune_local_backups() {
         fi
         (( keep )) && continue
         say "Removing old local backup: $name"
-        [[ -n "${DRY_RUN:-}" ]] || rm -rf -- "${BACKUPS:?}/$name"
+        rm -rf -- "${BACKUPS:?}/$name"
     done < <(list_backups)
 }
 

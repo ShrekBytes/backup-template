@@ -20,7 +20,7 @@
 
 APP_NAME="My App"
 CLOUD_TAG="myapp"
-APP_NEEDS=(podman python3 curl nsenter tar)   # programs that must be installed
+APP_NEEDS=(podman systemctl python3 curl nsenter tar)   # programs that must be installed
 CHECK_PATH="/"                            # a page that works when the app is healthy
 DATA_FILE="data.tar"
 
@@ -32,8 +32,7 @@ VOLUME="$(sed -n 's/^VolumeName=//p' "$FOLDER"/system/container/*.volume)"
 DATA_PATH="$(sed -n 's/^Volume=[^:]*:\([^:]*\).*/\1/p' "$UNIT_FILE" | head -1)"
 APP_PORT="$(sed -n 's/^PublishPort=.*:\([0-9]*\).*/\1/p' "$UNIT_FILE" | head -1)"
 
-PODMAN_LINK="$HOME/.config/containers/systemd/${SERVICE%.service}"
-INSTALL_LINK="$PODMAN_LINK"
+INSTALL_LINK="$HOME/.config/containers/systemd/${SERVICE%.service}"
 
 image_of()    { sed -n 's/^Image=//p' "$1"/system/container/*.container; }
 app_version() { image_of "$FOLDER" | sed 's/@.*//; s/.*://'; }
@@ -44,15 +43,15 @@ app_install() {
     [[ -f "$FOLDER/.env" ]] || die "no .env file in this folder"
     chmod 600 "$FOLDER/.env"
     # Linking the folder, not the files, is what lets Podman find ../../.env.
-    link "$PODMAN_LINK" "$FOLDER/system/container"
+    link "$INSTALL_LINK" "$FOLDER/system/container"
     app_start
 }
 
 app_uninstall() {
-    [[ "$(readlink -f "$PODMAN_LINK")" == "$FOLDER/system/container" ]] ||
+    [[ "$(readlink -f "$INSTALL_LINK")" == "$FOLDER/system/container" ]] ||
         die "$APP_NAME is not installed from this folder"
     systemctl --user stop "$SERVICE"
-    rm -f -- "$PODMAN_LINK"
+    rm -f -- "$INSTALL_LINK"
     say "The data is still in the Podman volume $VOLUME."
 }
 
@@ -107,7 +106,7 @@ app_dump() (
 
 volume_path() { podman volume inspect --format '{{.Mountpoint}}' "$1"; }
 
-app_verify() { check_tars "$1/$DATA_FILE"; }   # check the data in folder $1 and describe it
+app_verify() { check_tar "$1/$DATA_FILE"; }
 
 # Is there anything worth saving? Any file at all counts. If Podman cannot
 # tell, this says "not empty", so a restore never skips the safety copy by mistake.
@@ -125,10 +124,10 @@ fill_volume() {   # fill_volume <volume> <folder with a backup>
 }
 
 app_load() {     # replace the live data with the backup in folder $1
-    data_unfinished restore
+    data_unfinished
     app_stop 2>/dev/null
     # Unlinked while loading, so a power cut cannot start it with half its data.
-    rm -f -- "$PODMAN_LINK"
+    rm -f -- "$INSTALL_LINK"
     systemctl --user daemon-reload
     podman volume rm --force "$VOLUME" >/dev/null
     podman volume create "$VOLUME" >/dev/null && fill_volume "$VOLUME" "$1" ||
@@ -191,8 +190,7 @@ Logs: journalctl --user -u $SERVICE -n 100
 
 To go back to the previous version:
   1. In system/container/$(basename "$UNIT_FILE"), set: Image=$old_image
-  2. systemctl --user daemon-reload
-  3. ./app restore --skip-safety-copy $before
+  2. ./app restore --skip-safety-copy $before
 TEXT
     exit 1
 }
