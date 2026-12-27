@@ -1,0 +1,17 @@
+[Unit]
+Description=Back up My App (local and cloud)
+Wants=network-online.target
+After=network-online.target myapp.service
+# If it fails, try again every 30 minutes, 3 times at most.
+StartLimitIntervalSec=3h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+# %Y is the real folder of this file, so the app folder can be anywhere.
+ExecStart=/usr/bin/bash -c 'exec "$1/../../app" backup' backup "%Y"
+Restart=on-failure
+RestartSec=30min
+TimeoutStartSec=1h
+Nice=10
+IOSchedulingClass=idle

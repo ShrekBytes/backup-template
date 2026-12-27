@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# The one command for this app. Run ./app to see what it can do.
+# It is the same in every app folder; what differs is in system/app.sh.
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/system/common.sh"
+
+usage() {
+    cat <<TEXT
+$APP_NAME. Usage: ./app <command>
+
+Everyday
+  status              is the app running, and are backups working?
+  backup [label]      back up now, here and to the cloud
+  start|stop|restart  start or stop the app
+  restore [name]      replace the data with a backup (default: the newest)
+  update <version>    back up, then move to another version (see README.md)
+
+Backups
+  list                show all local and cloud backups
+  test                download the cloud backup and check that it really starts
+  test local          the same check on the newest local backup
+  schedule on|off     turn automatic backups and tests on or off
+
+Setup
+  install             set the app up from this folder and start it
+  uninstall           stop and unlink the app, keeping all its data
+
+Guides: README.md (the app) and RESTORE.md (getting data back)
+TEXT
+}
+
+cmd_status() {
+    local timer unit problem
+    say "$APP_NAME $(app_version): $(app_is_running && echo running || echo 'NOT RUNNING')"
+    [[ ! -e "$STATUS/unfinished" ]] || say "  PROBLEM: $(cat "$STATUS/unfinished")"
+    problem=$(find_problem); [[ -z "$problem" ]] || say "  PROBLEM: $problem"
+    say "  Last local backup:  $(last_done local)"
+    say "  Last cloud backup:  $(last_done cloud)"
+    say "  Last cloud test:    $(last_done test-cloud)"
+    say "  Alerts:             $([[ -n "$ALERT_URL" ]] && echo on || echo 'OFF (set ALERT_URL in system/settings.conf)')"
+    for timer in "$FOLDER"/system/timers/*.timer; do
+        timer="${timer##*/}"; unit="${timer%.timer}"
+        if systemctl --user is-active --quiet "$timer"; then
+            say "  $unit: next run $(systemctl --user show "$timer" -p NextElapseUSecRealtime --value)"
+        else
+            say "  $unit: OFF (./app schedule on)"
+        fi
+        systemctl --user is-failed --quiet "$unit.service" &&
+            say "    LAST RUN FAILED: journalctl --user -u $unit -n 50"
+    done
+    return 0
+}
+
+cmd_start() {
+    require_installed_here
+    take_lock
+    require_complete_data
+    app_start && rm -f -- "$STATUS/paused" && say "$APP_NAME is running."
+}
+
+cmd_stop() {
+    require_installed_here
+    app_make_way
+    take_lock
+    rm -f -- "$STATUS/paused"   # stopped on purpose, so a backup must not start it
+    app_stop && say "$APP_NAME is stopped. Start it with: ./app start"
+}
+
+cmd_restart() { cmd_stop >/dev/null && cmd_start; }
+
+cmd_update() { require_installed_here; take_lock; app_update "$@"; }
+
+cmd_backup() {
+    check_label "${1:-}"
+    require_installed_here
+    trap 'send_alert fail' EXIT
+    wait_after_boot
+    take_lock
+    do_backup "$@"
+}
+
+do_backup() {   # also used by app_update, which already holds the lock
+    local problem
+    trap 'send_alert fail' EXIT
+    require_complete_data
+    make_local_backup "${1:-}"
+    mark_done local
+    prune_local_backups
+    if [[ "$CLOUD_BACKUP" == no ]]; then
+        say "No cloud copy: CLOUD_BACKUP=no in system/settings.conf"
+    else
+        upload_to_cloud
+        mark_done cloud
+    fi
+    problem=$(find_problem 4)
+    trap - EXIT
+    if [[ -z "$problem" ]]; then
+        send_alert ok
+    else
+        warn "the backup is fine, but $problem"
+        send_alert fail
+    fi
+}
+
+cmd_restore() {
+    local yes=0 safety=1 name="" arg summary
+    for arg in "$@"; do
+        case "$arg" in
+            --yes) yes=1 ;;                 # do not ask
+            --skip-safety-copy) safety=0 ;; # the app is too broken to save first
+            -*) die "unknown option $arg" ;;
+            *) name="${arg%/}"; name="${name##*/}" ;;
+        esac
+    done
+    require_installed_here
+    app_make_way
+    take_lock
+
+    # Safety copies are not used by default, or restoring twice would undo itself.
+    [[ -n "$name" ]] || name=$(list_backups | grep -v '_pre-restore$' | head -1)
+    [[ -n "$name" ]] || die "there are no backups in backups/"
+    [[ "$name" =~ $BACKUP_NAME && -d "$BACKUPS/$name" ]] || die "no backup called $name (see ./app list)"
+
+    check_files "$BACKUPS/$name" || die "$name is damaged: checksums do not match"
+    summary=$(app_verify "$BACKUPS/$name") || die "$name is damaged"
+    say "Backup:   $name"
+    say "Contents: $summary"
+    (( yes )) || confirm "This replaces ALL current $APP_NAME data."
+
+    if (( safety )); then
+        if [[ -e "$STATUS/unfinished" ]]; then
+            say "The current data is incomplete, so it is not saved first."
+        elif app_is_empty; then
+            say "The app has no data yet, so there is nothing to save first."
+        else
+            make_local_backup pre-restore
+        fi
+    fi
+    app_load "$BACKUPS/$name"
+    say "Restored $name. $APP_NAME is running."
+}
+
+cmd_list() {
+    say "Local (backups/):"
+    list_backups | sed 's/^/  /'
+    cloud_ready || return 0
+    load_cloud_settings
+    say ""
+    say "Cloud (each one holds the whole folder, including its backups/):"
+    restic snapshots --no-lock --compact --tag "$CLOUD_TAG"
+}
+
+# However a test ends, clean up. Cancelling it with Ctrl-C does not count as failed.
+end_test() {   # end_test <exit code>
+    rm -rf -- "$TEMP"
+    remove_test_copies
+    (( $1 != 130 )) || return
+    touch "$STATUS/test-failed"
+    send_alert fail
+}
+
+cmd_test() {
+    local where="${1:-$TEST_SOURCE}" folder="$FOLDER" name summary
+    [[ "$where" == cloud || "$where" == local ]] || die "usage: ./app test [local]"
+    wait_after_boot
+    take_lock
+    rm -rf -- "${STATUS:?}"/download-*   # left behind if an earlier test was cut off
+    TEMP=$(mktemp -d "$STATUS/download-XXXXXX") || die "cannot create a folder for the test"
+    trap 'end_test $?' EXIT
+    trap 'exit 130' INT
+    if [[ "$where" == cloud ]]; then
+        load_cloud_settings
+        clear_old_locks
+        say "Checking all data in the cloud..."
+        restic check --quiet --read-data || die "the cloud backup is damaged"
+        say "Downloading the newest cloud backup..."
+        restic restore latest --quiet --tag "$CLOUD_TAG" --target "$TEMP" >/dev/null || die "download failed"
+        folder="$TEMP"
+    fi
+    name=$(BACKUPS="$folder/backups" list_backups | head -1)
+    [[ -n "$name" ]] || die "no backup found"
+    say "Testing $name..."
+    check_files "$folder/backups/$name" || die "checksums do not match"
+    summary=$(app_verify "$folder/backups/$name") || die "the data is damaged"
+    app_try "$folder/backups/$name" "$folder" || die "$APP_NAME did not start with this backup"
+    mark_done "test-$where"
+    [[ "$where" != "$TEST_SOURCE" ]] || rm -f -- "$STATUS/test-failed"
+    say "Test PASSED ($where): $APP_NAME started with $name ($summary)"
+    trap - EXIT INT
+    rm -rf -- "$TEMP"
+}
+
+cmd_schedule() {
+    local file host
+    case "${1:-}" in
+        off)
+            for file in "$FOLDER"/system/timers/*.timer; do turn_off "${file##*/}"; done
+            rm -f -- "$STATUS/schedule-on"
+            say "Automatic backups are off."
+            return ;;
+        on) ;;
+        *) die "usage: ./app schedule on|off" ;;
+    esac
+    if cloud_ready; then
+        load_cloud_settings
+        host=$(last_cloud_computer)
+        [[ -z "$host" || "$host" == "$(hostname)" ]] ||
+            confirm "The last cloud backup came from another computer ($host). Turn its schedule off first."
+    fi
+    for file in "$FOLDER"/system/timers/*; do link "$TIMER_DIR/${file##*/}" "$file"; done
+    systemctl --user daemon-reload
+    for file in "$FOLDER"/system/timers/*.timer; do
+        systemctl --user enable --force --quiet "$file" && systemctl --user restart "${file##*/}" ||
+            die "could not turn on ${file##*/}"
+    done
+    mkdir -p "$STATUS"; touch "$STATUS/schedule-on"   # the weekly test must succeed from now on
+    say "Automatic backups are on."
+}
+
+cmd_install() {
+    local file
+    need systemctl curl
+    take_lock
+    require_complete_data
+    command -v restic >/dev/null || warn "restic is not installed, so cloud backups will not work"
+    say "Starting $APP_NAME (the first start downloads it)..."
+    app_install
+    say "$APP_NAME is running."
+    [[ "$(loginctl show-user "$USER" -p Linger --value)" == yes ]] ||
+        warn "to start it at boot without logging in, run: sudo loginctl enable-linger $USER"
+    for file in "$FOLDER"/system/timers/*.timer; do
+        systemctl --user is-active --quiet "${file##*/}" && continue
+        say "Automatic backups are off. Restore your data first if needed, then run: ./app schedule on"
+        break
+    done
+}
+
+cmd_uninstall() {
+    local file
+    app_make_way
+    take_lock
+    app_uninstall
+    for file in "$FOLDER"/system/timers/*; do
+        [[ "$(readlink -f "$TIMER_DIR/${file##*/}")" == "$file" ]] || continue
+        turn_off "${file##*/}"
+        rm -f -- "$TIMER_DIR/${file##*/}"
+        systemctl --user reset-failed "${file##*/}" 2>/dev/null
+    done
+    systemctl --user daemon-reload
+    say "$APP_NAME is stopped and unlinked. Nothing in this folder was deleted."
+}
+
+command="${1:-help}"
+[[ $# -eq 0 ]] || shift
+case "$command" in
+    status|start|stop|restart|backup|restore|update|list|test|schedule|install|uninstall)
+        need "${APP_NEEDS[@]}"
+        "cmd_$command" "$@" ;;
+    help|--help|-h) usage ;;
+    *) usage >&2; exit 2 ;;
+esac

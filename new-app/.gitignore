@@ -1,0 +1,4 @@
+.env
+.restic-env
+.status/
+backups/

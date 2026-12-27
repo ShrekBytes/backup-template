@@ -1,0 +1,264 @@
+# Helpers for ./app.
+# Nothing here is specific to one app: app details live in system/app.sh, so
+# this file can be copied to other apps unchanged.
+# FOLDER is the app folder, wherever it is and whatever it is called.
+
+FOLDER="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
+BACKUPS="$FOLDER/backups"     # one sub-folder per backup
+STATUS="$FOLDER/.status"      # when each job last succeeded
+export PATH="$HOME/.local/bin:$PATH"
+umask 077
+
+say()  { printf '%s\n' "$*"; }
+warn() { printf 'WARNING: %s\n' "$*" >&2; }
+die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+need() {
+    local tool
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || die "$tool is not installed"
+    done
+}
+
+confirm() {
+    local answer
+    read -r -p "$1 Type yes to continue: " answer || true
+    [[ "$answer" == yes ]] || die "cancelled, nothing was changed"
+}
+
+# Only one backup, test or restore at a time. The lock is file descriptor 9;
+# long-running programs are started with 9>&- so they do not keep holding it.
+take_lock() {
+    mkdir -p "$STATUS" "$BACKUPS"
+    exec 9>"$STATUS/lock"
+    flock -n 9 && return
+    say "Waiting for another job on this app to finish (15 minutes at most)..."
+    flock -w 900 9 || die "another job on this app is still running"
+}
+
+# Stops an automatic start that is in progress, so that you do not have to wait for
+# it. Only for apps that have one; those replace this function in system/app.sh.
+app_make_way() { :; }
+
+# An old copy of the folder must not take over the running app.
+# INSTALL_LINK, set in system/app.sh, is a link that "./app install" makes.
+require_installed_here() {
+    local owner
+    owner="$(readlink -f "$INSTALL_LINK")"
+    [[ ! -e "$INSTALL_LINK" || "$owner" == "$FOLDER"/* ]] ||
+        die "$APP_NAME runs from another folder ($owner). Use ./app there."
+}
+
+# While a restore or update is replacing the data, this note exists. If the work is
+# cut off, the note stays, and nothing starts or backs up half-finished data.
+data_unfinished() {   # data_unfinished restore|update [what to do about it]
+    printf '%s\n' "the last $1 did not finish, so the data is incomplete." \
+        "${2:-Run: ./app restore}" > "$STATUS/unfinished"
+}
+data_complete()   { rm -f -- "$STATUS/unfinished"; }
+require_complete_data() {
+    [[ ! -e "$STATUS/unfinished" ]] || die "$(cat "$STATUS/unfinished")"
+}
+
+# Just after the computer starts, give the app up to 5 minutes to start as well.
+wait_after_boot() {
+    local _
+    (( $(cut -d. -f1 /proc/uptime) < 900 )) || return 0
+    for _ in $(seq 1 30); do app_is_running && return 0; sleep 10; done
+    return 0
+}
+
+mark_done() { date '+%F %H:%M' > "$STATUS/$1"; }
+last_done() { cat "$STATUS/$1" 2>/dev/null || echo never; }
+
+# ---- Local backups --------------------------------------------------------
+# Each backup is a folder: backups/2026-12-26_13-15-00 or, with a label,
+# backups/2026-12-26_13-15-00_pre-update. A backup is built in a hidden
+# folder and renamed only once it is verified, so a visible one is complete.
+
+BACKUP_NAME='^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}(_[a-z0-9-]+)?$'
+
+list_backups() {   # newest first
+    local path
+    for path in "$BACKUPS"/*/; do
+        path="${path%/}"
+        [[ "${path##*/}" =~ $BACKUP_NAME ]] && printf '%s\n' "${path##*/}"
+    done | sort -r
+}
+
+label_of() { [[ "$1" == ????-??-??_??-??-??_* ]] && printf '%s' "${1:20}"; return 0; }
+
+check_files() { (cd "$1" && sha256sum --check --quiet SHA256SUMS); }
+
+check_label() {
+    [[ -z "$1" || "$1" =~ ^[a-z0-9-]+$ ]] || die "a label may only use a-z, 0-9 and -"
+}
+
+make_local_backup() {   # make_local_backup [label]; sets NEW_BACKUP
+    local label="${1:-}" work summary free_mb
+    check_label "$label"
+    free_mb=$(df -Pm "$BACKUPS" | awk 'NR == 2 { print $4 }')
+    (( free_mb >= MIN_FREE_MB )) || die "only ${free_mb} MB of disk space left"
+
+    rm -rf -- "${BACKUPS:?}"/.unfinished-*
+    NEW_BACKUP="$(date +%F_%H-%M-%S)${label:+_$label}"
+    work="$BACKUPS/.unfinished-$NEW_BACKUP"
+    mkdir "$work" || die "cannot create $work"
+
+    app_dump "$work" || die "could not copy the data out of $APP_NAME"
+    summary=$(app_verify "$work") || die "the new backup failed verification"
+    {
+        say "App:      $APP_NAME"
+        say "Created:  $(date '+%F %H:%M:%S %Z')"
+        say "Version:  $(app_version)"
+        say "Contents: $summary"
+    } > "$work/info.txt"
+    (cd "$work" && sha256sum -- * > "$STATUS/sums" && mv "$STATUS/sums" SHA256SUMS) \
+        || die "could not write checksums"
+    mv -- "$work" "$BACKUPS/$NEW_BACKUP" || die "could not finish the backup"
+    say "Local backup OK: backups/$NEW_BACKUP ($summary)"
+}
+
+# Same rule as the cloud copy, plus the newest KEEP_SAFETY_COPIES automatic
+# safety copies. Backups you named yourself are never removed.
+# DRY_RUN=1 only prints what would be removed.
+prune_local_backups() {
+    local name day week month recent keep newest=1 safety=0 days=0 weeks=0 months=0
+    local -A seen=()
+    recent=$(date -d "$KEEP_ALL_DAYS days ago" +%F_%H-%M-%S)
+    while IFS= read -r name; do
+        keep=$newest; newest=0
+        day=${name:0:10}; month=${name:0:7}; week=$(date -d "$day" +%G-W%V)
+        [[ "$name" > "$recent" ]] && keep=1
+        case "$(label_of "$name")" in
+            '') ;;
+            pre-update|pre-restore)
+                if (( safety < KEEP_SAFETY_COPIES )); then keep=1; safety=$((safety + 1)); fi ;;
+            *) keep=1 ;;
+        esac
+        if [[ -z "${seen[$day]:-}" ]] && (( days < KEEP_DAILY )); then
+            keep=1; days=$((days + 1)); seen[$day]=1
+        fi
+        if [[ -z "${seen[$week]:-}" ]] && (( weeks < KEEP_WEEKLY )); then
+            keep=1; weeks=$((weeks + 1)); seen[$week]=1
+        fi
+        if [[ -z "${seen[$month]:-}" ]] && (( months < KEEP_MONTHLY )); then
+            keep=1; months=$((months + 1)); seen[$month]=1
+        fi
+        (( keep )) && continue
+        say "Removing old local backup: $name"
+        [[ -n "${DRY_RUN:-}" ]] || rm -rf -- "${BACKUPS:?}/$name"
+    done < <(list_backups)
+}
+
+# ---- Cloud copy (restic) --------------------------------------------------
+
+cloud_ready() { [[ -f "$FOLDER/.restic-env" ]]; }
+
+load_cloud_settings() {
+    need restic
+    cloud_ready || die "no .restic-env file (see RESTORE.md)"
+    chmod 600 "$FOLDER/.restic-env"
+    # shellcheck disable=SC1091
+    . "$FOLDER/.restic-env"
+    [[ -n "${RESTIC_REPOSITORY:-}" && -n "${RESTIC_PASSWORD:-}" ]] \
+        || die ".restic-env must set RESTIC_REPOSITORY and RESTIC_PASSWORD"
+}
+
+# A power cut during an upload leaves a lock that blocks later work. This only
+# removes locks whose owner is gone.
+clear_old_locks() { restic unlock --quiet >/dev/null || die "cannot reach the cloud backup"; }
+
+# The whole folder is uploaded, except the keys that unlock the upload itself.
+upload_to_cloud() {
+    load_cloud_settings
+    clear_old_locks
+    (cd "$FOLDER" && restic backup --quiet --tag "$CLOUD_TAG" \
+        --exclude "$FOLDER/.restic-env" --exclude "$STATUS" \
+        --exclude "$BACKUPS/.unfinished-*" .) || die "cloud upload failed"
+    restic forget --quiet --tag "$CLOUD_TAG" --group-by '' --prune \
+        --keep-within "${KEEP_ALL_DAYS}d" --keep-daily "$KEEP_DAILY" \
+        --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" \
+        || die "uploaded, but could not remove old cloud copies"
+    say "Cloud backup OK: $RESTIC_REPOSITORY"
+}
+
+last_cloud_computer() {
+    restic snapshots --no-lock --json --tag "$CLOUD_TAG" latest 2>/dev/null |
+        python3 -c 'import json, sys; print((json.load(sys.stdin) or [{}])[-1].get("hostname", ""))' 2>/dev/null
+}
+
+# ---- Links ----------------------------------------------------------------
+# systemd and Podman look in fixed places, so those get symlinks to this folder.
+
+TIMER_DIR="$HOME/.config/systemd/user"
+
+# link <where the link goes> <file or folder it points to>
+# Refuses to take over a link that belongs to another copy of the app, unless
+# that copy is gone (for example because the folder was moved).
+link() {
+    local link="$1" target="$2" current
+    current="$(readlink -f "$link")"
+    if [[ -L "$link" && -e "$link" && "$current" != "$FOLDER"/* ]]; then
+        die "$link belongs to $current. Run ./app uninstall there first."
+    fi
+    [[ -L "$link" || ! -e "$link" ]] || die "$link exists and is not a symlink"
+    mkdir -p "$(dirname "$link")"
+    ln -sfn "$target" "$link"
+}
+
+turn_off() {   # turn_off <name>.timer; does nothing for other files
+    [[ "$1" == *.timer && -L "$TIMER_DIR/timers.target.wants/$1" ]] || return 0
+    systemctl --user stop "$1"
+    systemctl --user disable --quiet "$1"
+    systemctl --user reset-failed "$1" 2>/dev/null
+    return 0
+}
+
+# ---- Tests ----------------------------------------------------------------
+
+# app_try puts this label on every container, pod and volume it makes. The label,
+# not the name, decides what is removed, so a real app can never match.
+TEST_LABEL="app-test=$FOLDER"
+
+remove_test_copies() {   # also those left behind by a test that was cut off
+    local filter="label=$TEST_LABEL"
+    {
+        podman ps -aq --filter "$filter" | xargs -r podman rm -f -v -t 0
+        podman pod ls -q --filter "$filter" | xargs -r podman pod rm -f -t 0
+        podman volume ls -q --filter "$filter" | xargs -r podman volume rm -f
+    } >/dev/null 2>&1
+    return 0
+}
+
+# ---- Alerts ---------------------------------------------------------------
+# ALERT_URL is a Healthchecks.io-style address: a plain visit means success,
+# /fail means failure, and silence for too long also raises an alert.
+
+# Prints what is wrong, or nothing. A good backup alone is not enough to say OK.
+find_problem() {   # find_problem [how often to ask the app]
+    local try
+    [[ ! -e "$STATUS/test-failed" ]] || { say "the last backup test failed (run: ./app test)"; return; }
+    if [[ -e "$STATUS/schedule-on" && -z "$(find "$STATUS/schedule-on" "$STATUS/test-$TEST_SOURCE" -mtime -9 2>/dev/null)" ]]; then
+        say "the weekly backup test has not succeeded for 9 days (run: ./app test)"; return
+    fi
+    for try in $(seq 1 "${1:-1}"); do
+        app_is_running && return
+        (( try == ${1:-1} )) || sleep 10
+    done
+    say "$APP_NAME is not running (run: ./app start)"
+}
+
+send_alert() {   # send_alert ok|fail
+    local url="$ALERT_URL"
+    [[ -n "$url" ]] || return 0
+    [[ "$1" == ok ]] || url="$url/fail"
+    curl -fsS --max-time 10 --retry 2 -o /dev/null "$url" || warn "could not reach the alert service"
+}
+
+CLOUD_BACKUP=yes   # unless settings.conf says otherwise
+# shellcheck disable=SC1091
+. "$FOLDER/system/settings.conf"
+[[ "$CLOUD_BACKUP" == no ]] && TEST_SOURCE=local || TEST_SOURCE=cloud   # what the weekly test uses
+# shellcheck disable=SC1091
+. "$FOLDER/system/app.sh"
