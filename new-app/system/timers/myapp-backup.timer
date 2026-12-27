@@ -1,9 +1,9 @@
 [Unit]
-Description=Back up My App twice a day
+Description=Back up My App once a day
 
 [Timer]
+# For a second backup each day, add another OnCalendar line with its time.
 OnCalendar=*-*-* 13:15:00
-OnCalendar=*-*-* 19:15:00
 # Catch up after the computer was off.
 Persistent=true
 

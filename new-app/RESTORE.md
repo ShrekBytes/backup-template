@@ -2,7 +2,7 @@
 
 Run the commands on this page in `bash`; other shells, such as fish, may refuse some.
 
-- **When:** every day at 13:15 and 19:15.
+- **When:** every day at 13:15, unless changed in `system/timers/`.
 - **Where:** in `backups/` in this folder, and encrypted in the cloud. The cloud
   copy holds the whole folder except `.restic-env`, the keys that unlock it.
 - **Kept:** everything for 3 days, then 14 daily, 8 weekly and 12 monthly. Backups

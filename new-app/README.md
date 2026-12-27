@@ -75,7 +75,7 @@ TODO: what matters, what must never change, and how to reset a lost admin passwo
 ## Backup alerts
 
 `ALERT_URL` in `system/settings.conf` is the address of a check at
-<https://healthchecks.io>, with a period of 1 day and a grace time of 3 hours. It warns
-when a backup or the Sunday test fails, when backups stop, or when the app is not
-running at backup time. The warning ends after a good backup, once the problem is
-solved. `./app status` shows what is wrong.
+<https://healthchecks.io>, with a period of 1 day and a grace time of 3 hours, or 12 if
+the computer is not always on. It warns when a backup or the Sunday test fails, when
+backups stop, or when the app is not running at backup time. The warning ends after a
+good backup, once the problem is solved. `./app status` shows what is wrong.

@@ -39,7 +39,7 @@ changing an app that has data, back it up.
   be copied to another computer.
 - **One command, `./app`**, the same in every app: `status`, `backup`, `restore`,
   `update` and so on.
-- **Backups** run at 13:15 and 19:15, into `backups/` and encrypted to the cloud.
+- **Backups** run every day at 13:15, into `backups/` and encrypted to the cloud.
 - **Every Sunday** the cloud copy is downloaded and really started, as a test.
 - **An alert** is sent when a backup or test fails, when backups stop, or when the app
   is not running at backup time.
@@ -111,7 +111,7 @@ grep -rlE 'myapp|My App' . | xargs sed -i "s/My App/$title/g; s/myapp/$name/g"
 password that several services need goes in `.env`, and `${NAME}` in `compose.yaml`.
 Write versions out in full, without variables.
 
-**Check the size.** Every backup is a full copy, and about 35 are kept. If the app will
+**Check the size.** Every backup is a full copy, and about 30 are kept. If the app will
 hold more than a few GB, lower the `KEEP_` values in `system/settings.conf`, and raise
 `TimeoutStartSec` in `system/timers/`, which stops a backup or test after 1 hour.
 
@@ -160,8 +160,9 @@ backups run without logging in), then `./app install`. Set up the app's first us
 After a change in `system/container/` or `.env`, run `./app restart`.
 
 **8. Alerts.** Create a check at <https://healthchecks.io>, period 1 day, grace time
-3 hours. Put its address in `ALERT_URL` in `system/settings.conf`. Test it:
-`curl <address>/fail` must send you an alert. The next backup clears it.
+3 hours, or 12 hours if the computer is not always on. Put its address in `ALERT_URL` in
+`system/settings.conf`. Test it: `curl <address>/fail` must send you an alert. The next
+backup clears it.
 
 **9. Prove that the backup works.** Put something recognisable in the app first.
 
