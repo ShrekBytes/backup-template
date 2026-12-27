@@ -142,7 +142,8 @@ export RESTIC_PASSWORD='...'
 Then create the empty cloud backup, once: `( . ./.restic-env; restic init )`
 
 **7. Start it:** `sudo loginctl enable-linger $USER` (once per computer, so that apps and
-backups run without logging in), then `./app install`. Set up the app's first user.
+backups run without logging in), then `./app install`. Set up the app's first user. Then
+turn off public sign-up, unless strangers should be able to register.
 After a change in `system/container/` or `.env`, run `./app restart`.
 
 **8. Alerts.** Create a check at <https://healthchecks.io>, period 1 day, grace time
