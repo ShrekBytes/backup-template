@@ -42,15 +42,17 @@ menu() {
     local name extra note choice names
     while true; do
         names=()
-        printf '\n%s\n' "$APP_NAME $(app_version): $(app_is_running && echo running || echo 'NOT RUNNING')"
-        [[ ! -e "$STATUS/unfinished" && ! -e "$STATUS/update-unfinished" ]] ||
-            say "PROBLEM: the last restore or update did not finish. Choose status to see what to do."
         while IFS='|' read -r name extra note; do
             if [[ -z "$note" ]]; then printf '\n%s\n' "$name"; continue; fi
             names+=("$name")
             printf '  %2d  %-13s %s\n' "${#names[@]}" "$name" "$note"
         done <<<"$COMMANDS"
-        printf '\n   0  quit\n\n'
+        printf '\n   0  quit\n'
+        # Last, so that it stays visible in a small window.
+        printf '\n%s\n' "$APP_NAME $(app_version): $(app_is_running && echo running || echo 'NOT RUNNING')"
+        forget_solved_update
+        [[ ! -e "$STATUS/unfinished" && ! -e "$STATUS/update-unfinished" ]] ||
+            say "PROBLEM: the last restore or update did not finish. Choose 1 to see what to do."
         ask "Number: " || return 0
         choice="$REPLY"
         case "$choice" in
@@ -110,7 +112,10 @@ cmd_status() {
     if [[ -e "$STATUS/unfinished" ]]; then
         say "  PROBLEM: $(cat "$STATUS/unfinished")"
     else
-        [[ ! -e "$STATUS/update-unfinished" ]] || say "  PROBLEM: $(cat "$STATUS/update-unfinished")"
+        forget_solved_update
+        [[ ! -e "$STATUS/update-unfinished" ]] ||
+            say "  PROBLEM: the last update did not finish. Try ./app start first. If that does not help:
+$(cat "$STATUS/update-unfinished")"
         problem=$(find_problem); [[ -z "$problem" ]] || say "  PROBLEM: $problem"
     fi
     say "  Last local backup:  $(last_done local)"
@@ -156,6 +161,7 @@ cmd_backup() {
     wait_after_boot
     take_lock
     do_backup "$@"
+    ! app_is_running || update_finished
 }
 
 do_backup() {   # also used by app_update, which already holds the lock
@@ -273,6 +279,7 @@ cmd_test() {
 
 cmd_schedule() {
     local file host
+    require_installed_here
     case "${1:-}" in
         off)
             for file in "$FOLDER"/system/timers/*.timer; do turn_off "${file##*/}"; done
@@ -284,7 +291,8 @@ cmd_schedule() {
     esac
     if cloud_ready; then
         load_cloud_settings
-        host=$(last_cloud_computer)
+        host=$(last_cloud_computer) ||
+            confirm "The cloud backup cannot be reached, so check yourself that no other computer still backs up to it."
         [[ -z "$host" || "$host" == "$HOSTNAME" ]] ||
             confirm "The last cloud backup came from another computer ($host). Turn its schedule off first."
     fi

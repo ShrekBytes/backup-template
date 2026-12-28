@@ -54,20 +54,38 @@ require_installed_here() {
 # While a restore or update is replacing the data, this note exists. If the work is
 # cut off, the note stays, and nothing starts or backs up half-finished data.
 data_unfinished() {   # data_unfinished restore|update [what to do about it]
-    say "the last $1 did not finish, so the data is incomplete. ${2:-$(restore_advice)}" > "$STATUS/unfinished"
+    write_note unfinished "the last $1 did not finish, so the data is incomplete. ${2:-$(restore_advice)}"
 }
 restore_advice() {   # RESTORING and NEW_BACKUP are set by cmd_restore
     say "Run: ./app restore ${RESTORING:-}"
-    [[ -z "${NEW_BACKUP:-}" ]] || say "The data from before that restore is in backups/$NEW_BACKUP"
+    if [[ -n "${NEW_BACKUP:-}" ]]; then
+        say "The data from before that restore is in backups/$NEW_BACKUP"
+    else
+        grep -s '^The data from before' "$STATUS/unfinished"   # a second try was cut off too
+    fi
+}
+write_note() {   # write_note <file in .status> <text>; sync: really on disk, in case the power fails
+    printf '%s\n' "$2" > "$STATUS/$1" && sync || die "could not write to .status/"
 }
 data_complete() { sync; rm -f -- "$STATUS/unfinished"; }   # sync: really on disk, in case the power fails
 require_complete_data() {
     [[ ! -e "$STATUS/unfinished" ]] || die "$(cat "$STATUS/unfinished")"
 }
 
-# "./app status" shows how to undo an update until the app is known to work again.
-update_started()  { say "the last update did not finish. $1" > "$STATUS/update-unfinished"; }
+# While an update is not known to work, this note holds the steps to go back. After a
+# failed update, a next try keeps the first note, which names the last good version.
+update_started() {   # update_started <steps>; sets GO_BACK to the steps that count
+    [[ -s "$STATUS/update-unfinished" ]] || write_note update-unfinished "$1"
+    GO_BACK="$(cat "$STATUS/update-unfinished")"
+}
 update_finished() { rm -f -- "$STATUS/update-unfinished"; }
+
+# The app works again, so going back would only lose newer data. Not while a job is busy.
+forget_solved_update() {
+    [[ -e "$STATUS/update-unfinished" && ! -e "$STATUS/unfinished" ]] || return 0
+    (exec 9>"$STATUS/lock"; flock -n 9 && app_is_running && update_finished)
+    return 0
+}
 
 # Just after the computer starts, give the app up to 5 minutes to start as well.
 wait_after_boot() {
@@ -145,7 +163,8 @@ PY
 }
 
 check_label() {
-    [[ -z "$1" || "$1" =~ ^[a-z0-9-]+$ ]] || die "a label may only use a-z, 0-9 and -"
+    [[ -z "$1" || "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "a name may only use a-z, 0-9 and -"
+    [[ "$1" != pre-update && "$1" != pre-restore ]] || die "$1 is for automatic copies, which are deleted later"
 }
 
 make_local_backup() {   # make_local_backup [label]; sets NEW_BACKUP
@@ -263,6 +282,8 @@ link() {
 
 turn_off() {   # turn_off <name>.timer; does nothing for other files
     [[ "$1" == *.timer && -L "$TIMER_DIR/timers.target.wants/$1" ]] || return 0
+    [[ ! -e "$TIMER_DIR/$1" || "$(readlink -f "$TIMER_DIR/$1")" == "$FOLDER"/* ]] ||
+        die "$1 belongs to another folder ($(readlink -f "$TIMER_DIR/$1"))"
     systemctl --user stop "$1"
     systemctl --user disable --quiet "$1"
     systemctl --user reset-failed "$1" 2>/dev/null
@@ -274,6 +295,14 @@ turn_off() {   # turn_off <name>.timer; does nothing for other files
 # unit_value <setting> <file>; Podman ignores spaces at the end of a line, so this does too.
 unit_value() { sed -n "s/[[:space:]]*\$//; s/^$1=//p" "$2"; }
 
+# Backups copy the volume in system/container/*.volume, so the app must use that one.
+require_own_volume() {   # require_own_volume <app folder>
+    local file
+    file="$(ls "$1"/system/container/*.volume)"
+    [[ "$(unit_value Volume "$1"/system/container/*.container)" == "${file##*/}:"* ]] ||
+        die "Volume= in the .container file must start with ${file##*/}: or the wrong data is backed up"
+}
+
 # A test must start the app the way it really runs. So it stops on any container setting
 # that is not harmless, not used by app_try, and not named here.
 require_known_settings() {   # require_known_settings <app folder> [setting that app_try uses]...
@@ -282,12 +311,13 @@ require_known_settings() {   # require_known_settings <app folder> [setting that
     (( $# == 0 )) || names+="$(printf '|%s' "$@")"
     ! compgen -G "$folder/system/container/*.d" >/dev/null ||
         die "the test does not read the extra files in system/container/*.d. Put their settings in the .container file"
-    lines="$(awk '/^[[:space:]]*\[/ { on = /\[Container\]/; next } on { sub(/[[:space:]]+$/, ""); print }' \
+    lines="$(awk '/^[[:space:]]*\[(Unit|Container|Service|Install|Quadlet)\]/ { on = /\[Container\]/; next } on { sub(/[[:space:]]+$/, ""); print }' \
         "$folder"/system/container/*.container)"
     extra="$(grep -vE "^(\$|[#;]|EnvironmentFile=\.\./\.\./\.env\$|Volume=[^:]*:[^:]*\$|($names)=)" <<<"$lines")"
     (( $? < 2 )) || die "could not check the settings in system/container/"
     [[ -z "$extra" ]] || die "app_try in system/app.sh does not use these settings yet: $extra"
     [[ "$(grep -c '^Volume=' <<<"$lines")" == 1 ]] || die "app_try in system/app.sh handles exactly one volume"
+    require_own_volume "$folder"
 }
 
 # ---- Tests ----------------------------------------------------------------
@@ -321,7 +351,11 @@ find_problem() {   # find_problem [how often to ask the app]
         app_is_running && return
         (( try == ${1:-1} )) || sleep 10
     done
-    say "$APP_NAME is not running (run: ./app start)"
+    if [[ -e "$INSTALL_LINK" ]]; then
+        say "$APP_NAME is not running (run: ./app start)"
+    else
+        say "$APP_NAME is not installed (run: ./app install)"
+    fi
 }
 
 send_alert() {   # send_alert ok|fail

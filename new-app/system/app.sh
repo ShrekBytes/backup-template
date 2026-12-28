@@ -97,6 +97,7 @@ wait_until_answering() {   # wait_until_answering [container]
 # off; if that is impossible, the note "paused" makes the next backup start it. The copy
 # still counts then, so a broken app can be saved before a restore.
 app_dump() (
+    require_own_volume "$FOLDER"
     case "$(systemctl --user is-active "$SERVICE")" in
         inactive|failed) [[ -e "$STATUS/paused" ]] || resume=no ;;   # stopped on purpose
     esac
@@ -105,7 +106,9 @@ app_dump() (
         trap 'rc=$?; trap - EXIT; trap "" INT TERM HUP; (app_start) && rm -f -- "$STATUS/paused"; exit "$rc"' EXIT
         trap 'exit 1' INT TERM HUP
     fi
-    app_stop || exit 1
+    # Also when it is not installed: then there is nothing to stop, but still data to save.
+    app_stop 2>/dev/null || [[ "$(podman inspect --format '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != true ]] ||
+        die "could not stop $APP_NAME"
     # Not "podman volume export": it leaves out who owns the top folder, and then
     # apps that run as their own user cannot save anything after a restore.
     podman unshare tar -c --numeric-owner -C "$(volume_path "$VOLUME")" -f - . > "$1/$DATA_FILE"
@@ -166,7 +169,7 @@ app_try() {
 # ---- Updating -------------------------------------------------------------
 
 app_update() {
-    local version="${1:-}" image digest old_image go_back
+    local version="${1:-}" image digest old_image
     [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "usage: ./app update <version>"
     old_image="$(image_of "$FOLDER")"
     image="${old_image%@*}"; image="${image%:*}:$version"
@@ -177,10 +180,9 @@ app_update() {
     [[ "$digest" == sha256:* ]] || die "could not read the image digest"
 
     do_backup pre-update   # stops here if it fails
-    go_back="If ./app start does not help, go back to the previous version:
+    update_started "Go back to the previous version:
   1. In system/container/$(basename "$UNIT_FILE"), set: Image=$old_image
-  2. ./app restore --skip-safety-copy $NEW_BACKUP"
-    update_started "$go_back"
+  2. ./app restore $NEW_BACKUP"
 
     # The digest pins the exact build, so it cannot change by itself.
     sed -i "s|^Image=.*|Image=$image@$digest|" "$UNIT_FILE"
@@ -196,7 +198,8 @@ app_update() {
 ERROR: $APP_NAME $version did not start properly.
 Logs: journalctl --user -u $SERVICE -n 100
 
-$go_back
+Try ./app start first. If that does not help:
+$GO_BACK
 TEXT
     exit 1
 }
