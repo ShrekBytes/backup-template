@@ -36,6 +36,10 @@ take_lock() {
     flock -w 900 9 || die "another job on this app is still running"
 }
 
+# Stops an automatic start that is in progress, so that you do not have to wait for
+# it. Only for apps that have one; those replace this function in system/app.sh.
+app_make_way() { :; }
+
 # An old copy of the folder must not take over the running app.
 # INSTALL_LINK, set in system/app.sh, is a link that "./app install" makes.
 require_installed_here() {
@@ -45,6 +49,11 @@ require_installed_here() {
         die "$APP_NAME runs from another folder ($owner). Use ./app there."
     [[ ! -L "$INSTALL_LINK" || -e "$INSTALL_LINK" ]] ||
         die "this folder was moved. Run ./app install first, then ./app schedule on"
+}
+
+# Without this, stopping would hit another app that has the same name.
+require_installed() {   # require_installed [what else to do]
+    [[ -e "$INSTALL_LINK" ]] || die "$APP_NAME is not installed from this folder. ${1:-Run ./app install first}"
 }
 
 # While a restore or update is replacing the data, this note exists. If the work is

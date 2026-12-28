@@ -182,7 +182,8 @@ files, and keys the app needs to read its data.
 
 Call `data_unfinished restore` (or `update`) before replacing data and `data_complete`
 after, unless the app replaces it in one step. In `app_try`, put `--label "$TEST_LABEL"`
-on everything you create, or it is not cleaned up.
+on everything you create, or it is not cleaned up. If something starts the app by itself,
+stop that in `app_make_way`, so that `./app stop` and `./app restore` need not wait for it.
 
 ## Licence
 
