@@ -1,33 +1,107 @@
 #!/usr/bin/env bash
-# The one command for this app. Run ./app to see what it can do.
+# The one command for this app. Run ./app for a menu, or ./app help for a list.
 # It is the same in every app folder; what differs is in system/app.sh.
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/system/common.sh"
 
-usage() {
-    cat <<TEXT
-$APP_NAME. Usage: ./app <command>
-
-Everyday
-  status              is the app running, and are backups working?
-  backup [label]      back up now, here and to the cloud
-  start|stop|restart  start or stop the app
-  restore [name]      replace the data with a backup (default: the newest)
-                      --yes: do not ask    --skip-safety-copy: do not save first
-  update <version>    back up, then move to another version (see README.md)
-
+# Every command: what to type | what may follow it | what it does. Lines without | are
+# headings. The help text and the menu are both made from this list.
+COMMANDS="Everyday
+status||is the app running, and are backups working?
+backup|[name]|back up now, here and to the cloud
+start||start the app
+stop||stop the app
+restart||stop and start the app, after changing a setting
+restore|[backup]|replace the data with a backup (default: the newest)
+update|<version>|back up, then move to another version (see README.md)
 Backups
-  list                show all local and cloud backups
-  test                download the cloud backup and check that it really starts
-  test local          the same check on the newest local backup
-  schedule on|off     turn automatic backups and tests on or off
-
+list||show all local and cloud backups
+test||download the cloud backup and check that it really starts
+test local||the same check on the newest local backup
+schedule on||turn automatic backups and tests on
+schedule off||turn automatic backups and tests off
 Setup
-  install             set the app up from this folder and start it
-  uninstall           stop and unlink the app, keeping all its data
+install||set the app up from this folder and start it
+uninstall||stop and unlink the app, keeping all its data"
 
-Guides: README.md (the app) and RESTORE.md (getting data back)
-TEXT
+usage() {
+    local name extra note
+    say "$APP_NAME. Usage: ./app <command>, or only ./app for a menu"
+    while IFS='|' read -r name extra note; do
+        if [[ -z "$note" ]]; then printf '\n%s\n' "$name"; continue; fi
+        printf '  %-19s %s\n' "$name${extra:+ $extra}" "$note"
+        [[ "$name" != restore ]] ||
+            printf '  %-19s %s\n' "" "--yes: do not ask    --skip-safety-copy: do not save first"
+    done <<<"$COMMANDS"
+    printf '\n%s\n' "Guides: README.md (the app) and RESTORE.md (getting data back)"
+}
+
+# The menu only collects the answers. It then runs the same command that you could type,
+# as a separate program, so an error or Ctrl-C there comes back to the menu.
+menu() {
+    local name extra note choice names
+    while true; do
+        names=()
+        printf '\n%s\n' "$APP_NAME $(app_version): $(app_is_running && echo running || echo 'NOT RUNNING')"
+        [[ ! -e "$STATUS/unfinished" && ! -e "$STATUS/update-unfinished" ]] ||
+            say "PROBLEM: the last restore or update did not finish. Choose status to see what to do."
+        while IFS='|' read -r name extra note; do
+            if [[ -z "$note" ]]; then printf '\n%s\n' "$name"; continue; fi
+            names+=("$name")
+            printf '  %2d  %-13s %s\n' "${#names[@]}" "$name" "$note"
+        done <<<"$COMMANDS"
+        printf '\n   0  quit\n\n'
+        ask "Number: " || return 0
+        choice="$REPLY"
+        case "$choice" in
+            '') continue ;;
+            0|q|quit|exit) return 0 ;;
+        esac
+        if [[ "$choice" =~ ^[0-9]{1,2}$ ]] && (( 10#$choice >= 1 && 10#$choice <= ${#names[@]} )); then
+            choice="${names[10#$choice - 1]}"
+        fi
+        if [[ $'\n'"$(printf '%s\n' "${names[@]}")"$'\n' == *$'\n'"$choice"$'\n'* ]]; then
+            run_from_menu "$choice"
+        else
+            say "There is no option $choice."
+        fi
+        ask "Press Enter for the menu. " || return 0
+    done
+}
+
+ask() { REPLY=""; read -r -p "$1" REPLY || { say ""; return 1; }; }   # fails on Ctrl-D
+
+run_from_menu() {   # run_from_menu <command>
+    local backups i
+    local -a args
+    read -ra args <<<"$1"
+    case "$1" in
+        backup)
+            ask "Name, to keep this backup until you delete it (a-z, 0-9 and -; Enter: no name): " || return
+            [[ -z "$REPLY" ]] || args+=("$REPLY") ;;
+        stop|restart|uninstall)
+            ask "$APP_NAME will not be available$([[ "$1" != restart ]] || echo ' for a moment'). Type yes to continue: "
+            [[ "$REPLY" == yes ]] || { say "Cancelled, nothing was changed."; return; } ;;
+        update)
+            ask "New version (now: $(app_version); Enter: cancel): " || return
+            [[ -n "$REPLY" ]] || { say "Cancelled, nothing was changed."; return; }
+            args+=("$REPLY") ;;
+        restore)
+            mapfile -t backups < <(list_backups)
+            (( ${#backups[@]} )) || { say "There are no backups in backups/."; return; }
+            for i in "${!backups[@]}"; do printf '  %2d  %s\n' $((i + 1)) "${backups[i]}"; done
+            ask "Number of the backup to load (Enter: cancel): " || return
+            [[ -n "$REPLY" ]] || { say "Cancelled, nothing was changed."; return; }
+            [[ "$REPLY" =~ ^[0-9]{1,4}$ ]] && (( 10#$REPLY >= 1 && 10#$REPLY <= ${#backups[@]} )) ||
+                { say "There is no backup with number $REPLY."; return; }
+            args+=("${backups[10#$REPLY - 1]}")
+            ask "Save the current data first? Type no only if the app is too broken for that (Enter: yes): " || return
+            [[ "$REPLY" != no ]] || args+=(--skip-safety-copy) ;;
+    esac
+    printf '\n$ ./app %s\n' "${args[*]}"
+    trap ':' INT   # Ctrl-C stops the command, not the menu
+    "$FOLDER/app" "${args[@]}"
+    trap - INT
 }
 
 cmd_status() {
@@ -260,6 +334,7 @@ cmd_uninstall() {
     say "$APP_NAME is stopped and unlinked. Nothing in this folder was deleted."
 }
 
+if [[ $# -eq 0 && -t 0 && -t 1 ]]; then menu; exit; fi   # only for a person at a terminal
 command="${1:-help}"
 [[ $# -eq 0 ]] || shift
 case "$command" in

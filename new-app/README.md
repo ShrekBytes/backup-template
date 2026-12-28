@@ -15,7 +15,7 @@ Source and releases: TODO
 | --- | --- |
 | `README.md` | This page |
 | `RESTORE.md` | How backups work and how to restore them |
-| `app` | The one command for everything. Run `./app` to see the list |
+| `app` | The one command for everything. Run `./app` for a menu |
 | `backups/` | Local backups, one folder each |
 | `system/` | Rarely needed: see below |
 | `.env` | App settings and passwords. **Private** |

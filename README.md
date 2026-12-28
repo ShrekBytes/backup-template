@@ -32,8 +32,8 @@ changing an app that has data, back it up.
 - **One folder per app**, holding everything about it: guides, settings, container
   files, scripts and backups. It works from any place and under any name, so it can
   be copied to another computer.
-- **One command, `./app`**, the same in every app: `status`, `backup`, `restore`,
-  `update` and so on.
+- **One command, `./app`**, the same in every app. Alone it shows a menu. You can also
+  type the command: `./app status`, `./app backup`, `./app restore` and so on.
 - **Backups** run every day at 13:15, into `backups/` and encrypted to the cloud.
 - **Every Sunday** the cloud copy is downloaded and really started, as a test.
 - **An alert** is sent when a backup or test fails, when backups stop, or when the app
