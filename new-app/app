@@ -33,8 +33,12 @@ TEXT
 cmd_status() {
     local timer unit problem
     say "$APP_NAME $(app_version): $(app_is_running && echo running || echo 'NOT RUNNING')"
-    [[ ! -e "$STATUS/unfinished" ]] || say "  PROBLEM: $(cat "$STATUS/unfinished")"
-    problem=$(find_problem); [[ -z "$problem" ]] || say "  PROBLEM: $problem"
+    if [[ -e "$STATUS/unfinished" ]]; then
+        say "  PROBLEM: $(cat "$STATUS/unfinished")"
+    else
+        [[ ! -e "$STATUS/update-unfinished" ]] || say "  PROBLEM: $(cat "$STATUS/update-unfinished")"
+        problem=$(find_problem); [[ -z "$problem" ]] || say "  PROBLEM: $problem"
+    fi
     say "  Last local backup:  $(last_done local)"
     say "  Last cloud backup:  $([[ "$CLOUD_BACKUP" == no ]] && echo 'OFF (CLOUD_BACKUP=no)' || last_done cloud)"
     say "  Last $TEST_SOURCE test:    $(last_done "test-$TEST_SOURCE")"
@@ -56,7 +60,7 @@ cmd_start() {
     require_installed_here
     take_lock
     require_complete_data
-    app_start && rm -f -- "$STATUS/paused" && say "$APP_NAME is running."
+    app_start && rm -f -- "$STATUS/paused" && update_finished && say "$APP_NAME is running."
 }
 
 cmd_stop() {
@@ -137,7 +141,9 @@ cmd_restore() {
             make_local_backup pre-restore
         fi
     fi
+    RESTORING="$name"
     app_load "$BACKUPS/$name"
+    update_finished
     say "Restored $name. $APP_NAME is running."
 }
 
@@ -237,11 +243,14 @@ cmd_install() {
 
 cmd_uninstall() {
     local file
+    require_installed_here
     app_make_way
     take_lock
     app_uninstall
     for file in "$FOLDER"/system/timers/*; do
-        [[ "$(readlink -f "$TIMER_DIR/${file##*/}")" == "$file" ]] || continue
+        # Ours, or left behind because the folder was moved.
+        [[ "$(readlink -f "$TIMER_DIR/${file##*/}")" == "$file" ||
+            ( -L "$TIMER_DIR/${file##*/}" && ! -e "$TIMER_DIR/${file##*/}" ) ]] || continue
         turn_off "${file##*/}"
         rm -f -- "$TIMER_DIR/${file##*/}"
         systemctl --user reset-failed "${file##*/}" 2>/dev/null

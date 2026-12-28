@@ -2,7 +2,8 @@
 Description=Back up My App (local and cloud)
 # Podman's own unit: network-online.target does not exist for a normal user.
 Wants=podman-user-wait-network-online.service
-After=podman-user-wait-network-online.service myapp.service
+# Not After=myapp.service: a backup stops and starts the app itself, and would wait forever.
+After=podman-user-wait-network-online.service
 # If it fails, try again every 30 minutes, 3 times at most.
 StartLimitIntervalSec=12h
 StartLimitBurst=4

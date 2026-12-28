@@ -41,7 +41,10 @@ journalctl --user -u myapp -n 100   # logs
 
 After a change in `system/container/` or `.env`, run `./app restart`.
 
-The app stops for a few seconds during each backup, longer if it has a lot of data.
+The app stops for a few seconds during each backup, longer if it has a lot of data. A
+backup or test may take 1 hour. If one ever gets close to that, raise `TimeoutStartSec` in
+`system/timers/`, then run `./app schedule on`. Otherwise every backup fails, and the app
+is off for an hour at each try.
 
 ## Update
 
@@ -51,8 +54,8 @@ Read the release notes first, then:
 ./app update <version>
 ```
 
-This downloads that version, backs up and restarts the app. If it fails, the script
-prints how to go back.
+This downloads that version, backs up and restarts the app. If it fails or is cut off,
+`./app status` shows how to go back.
 
 ## Web address
 

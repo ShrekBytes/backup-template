@@ -57,6 +57,18 @@ Keep a copy of this section with them.
 Then see "Web address" in `README.md` to point the address at the new computer. If
 the old computer still works, first run `./app uninstall` there.
 
+## The cloud copy is damaged
+
+If `./app test` says "the cloud backup is damaged", and says so again the next day, start
+a new cloud copy. The backups in `backups/` still work, so do not delete them.
+
+1. Create a new, empty bucket and key, and put the new values in `.restic-env`. Save them
+   outside this computer too.
+2. `( . ./.restic-env; restic init )`
+3. `./app backup`, then `./app test`.
+
+Keep the old bucket until the test has passed.
+
 ## Get something older from the cloud
 
 ```sh

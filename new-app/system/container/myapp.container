@@ -20,7 +20,6 @@ StopTimeout=25
 [Service]
 Restart=always
 RestartSec=5s
-# The first start downloads the image.
 TimeoutStartSec=300
 TimeoutStopSec=30
 

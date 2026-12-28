@@ -27,14 +27,14 @@ DATA_FILE="data.tar"
 # Names come from the files in system/container/, so they are written down only once.
 UNIT_FILE="$(ls "$FOLDER"/system/container/*.container)"
 SERVICE="$(basename "$UNIT_FILE" .container).service"
-CONTAINER="$(sed -n 's/^ContainerName=//p' "$UNIT_FILE")"
-VOLUME="$(sed -n 's/^VolumeName=//p' "$FOLDER"/system/container/*.volume)"
-DATA_PATH="$(sed -n 's/^Volume=[^:]*:\([^:]*\).*/\1/p' "$UNIT_FILE" | head -1)"
+CONTAINER="$(unit_value ContainerName "$UNIT_FILE")"
+VOLUME="$(unit_value VolumeName "$FOLDER"/system/container/*.volume)"
+DATA_PATH="$(unit_value Volume "$UNIT_FILE" | cut -d: -f2 | head -1)"
 APP_PORT="$(sed -n 's/^PublishPort=.*:\([0-9]*\).*/\1/p' "$UNIT_FILE" | head -1)"
 
 INSTALL_LINK="$HOME/.config/containers/systemd/${SERVICE%.service}"
 
-image_of()    { sed -n 's/^Image=//p' "$1"/system/container/*.container; }
+image_of()    { unit_value Image "$1"/system/container/*.container; }
 app_version() { image_of "$FOLDER" | sed 's/@.*//; s/.*://'; }
 
 # ---- Running --------------------------------------------------------------
@@ -44,19 +44,26 @@ app_install() {
     chmod 600 "$FOLDER/.env"
     # Linking the folder, not the files, is what lets Podman find ../../.env.
     link "$INSTALL_LINK" "$FOLDER/system/container"
+    download_image
     app_start
 }
 
+# Before starting, because systemd stops a start that takes too long.
+download_image() {
+    podman image exists "$(image_of "$FOLDER")" || podman pull "$(image_of "$FOLDER")" >/dev/null ||
+        die "could not download $(image_of "$FOLDER")"
+}
+
 app_uninstall() {
-    [[ "$(readlink -f "$INSTALL_LINK")" == "$FOLDER/system/container" ]] ||
-        die "$APP_NAME is not installed from this folder"
-    systemctl --user stop "$SERVICE"
+    systemctl --user stop "$SERVICE" 2>/dev/null
     rm -f -- "$INSTALL_LINK"
     say "The data is still in the Podman volume $VOLUME."
 }
 
 app_start() {
     systemctl --user daemon-reload   # picks up changes in system/container/
+    systemctl --user cat "$SERVICE" >/dev/null 2>&1 ||
+        die "Podman cannot use system/container/. Check it for typing mistakes, then run: ./app install"
     systemctl --user start "$SERVICE" 9>&- && wait_until_answering ||
         die "$APP_NAME did not start: journalctl --user -u $SERVICE -n 50"
 }
@@ -76,8 +83,8 @@ is_answering() {
 }
 
 wait_until_answering() {   # wait_until_answering [container]
-    local _
-    for _ in $(seq 1 90); do
+    local end=$((SECONDS + 90))
+    while (( SECONDS < end )); do
         is_answering "${1:-$CONTAINER}" && return 0
         sleep 1
     done
@@ -95,7 +102,7 @@ app_dump() (
     esac
     if [[ "${resume:-yes}" == yes ]]; then
         touch "$STATUS/paused"
-        trap 'rc=$?; trap - EXIT; (app_start) && rm -f -- "$STATUS/paused"; exit "$rc"' EXIT
+        trap 'rc=$?; trap - EXIT; trap "" INT TERM HUP; (app_start) && rm -f -- "$STATUS/paused"; exit "$rc"' EXIT
         trap 'exit 1' INT TERM HUP
     fi
     app_stop || exit 1
@@ -131,7 +138,7 @@ app_load() {     # replace the live data with the backup in folder $1
     systemctl --user daemon-reload
     podman volume rm --force "$VOLUME" >/dev/null
     podman volume create "$VOLUME" >/dev/null && fill_volume "$VOLUME" "$1" ||
-        die "loading the backup failed and $APP_NAME is stopped. Try: ./app restore"
+        die "loading the backup failed and $APP_NAME is stopped. Try: ./app restore ${1##*/}"
     data_complete
     rm -f -- "$STATUS/paused"
     app_install
@@ -139,16 +146,12 @@ app_load() {     # replace the live data with the backup in folder $1
 
 # Load backup $1 into a throwaway copy of the app described by folder $2, and
 # check that it really starts. The copy has no network and is always deleted.
-# It uses only the image, .env and one data volume. The other settings allowed below
-# make no difference to the test. It stops on any setting not listed: add what that
-# setting does to "podman run", then add its name to the list.
+# It uses only the image, .env and one data volume, and stops if the .container file
+# has other settings that matter. Then add what the setting does to "podman run", and its
+# name to require_known_settings.
 app_try() {
-    local name="$CONTAINER-test-$$" rc=1 extra
-    extra="$(sed -n '/^\[Container\]/,/^\[/p' "$2"/system/container/*.container |
-        grep -vE '^([[:space:]]*$|[#;[]|EnvironmentFile=\.\./\.\./\.env$|Volume=[^:]*:[^:]*$|(ContainerName|Image|PublishPort|LogDriver|StopTimeout|Health[A-Za-z]*)=)')"
-    [[ -z "$extra" ]] || die "app_try in system/app.sh does not use these settings yet: $extra"
-    [[ "$(grep -c '^Volume=' "$2"/system/container/*.container)" == 1 ]] ||
-        die "app_try in system/app.sh handles exactly one volume"
+    local name="$CONTAINER-test-$$" rc=1
+    require_known_settings "$2"   # add the names of settings you add below, such as: "$2" User Exec
     remove_test_copies
     if podman volume create --label "$TEST_LABEL" "$name" >/dev/null && fill_volume "$name" "$1" &&
         podman run -d --name "$name" --label "$TEST_LABEL" --network none --env-file "$2/.env" \
@@ -163,7 +166,7 @@ app_try() {
 # ---- Updating -------------------------------------------------------------
 
 app_update() {
-    local version="${1:-}" image digest old_image before
+    local version="${1:-}" image digest old_image go_back
     [[ "$version" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "usage: ./app update <version>"
     old_image="$(image_of "$FOLDER")"
     image="${old_image%@*}"; image="${image%:*}:$version"
@@ -174,13 +177,17 @@ app_update() {
     [[ "$digest" == sha256:* ]] || die "could not read the image digest"
 
     do_backup pre-update   # stops here if it fails
-    before="$NEW_BACKUP"
+    go_back="If ./app start does not help, go back to the previous version:
+  1. In system/container/$(basename "$UNIT_FILE"), set: Image=$old_image
+  2. ./app restore --skip-safety-copy $NEW_BACKUP"
+    update_started "$go_back"
 
     # The digest pins the exact build, so it cannot change by itself.
     sed -i "s|^Image=.*|Image=$image@$digest|" "$UNIT_FILE"
     systemctl --user daemon-reload
     systemctl --user restart "$SERVICE" 9>&-
     if wait_until_answering; then
+        update_finished
         say "$APP_NAME $version is running."
         return 0
     fi
@@ -189,9 +196,7 @@ app_update() {
 ERROR: $APP_NAME $version did not start properly.
 Logs: journalctl --user -u $SERVICE -n 100
 
-To go back to the previous version:
-  1. In system/container/$(basename "$UNIT_FILE"), set: Image=$old_image
-  2. ./app restore --skip-safety-copy $before
+$go_back
 TEXT
     exit 1
 }

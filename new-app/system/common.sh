@@ -47,17 +47,27 @@ require_installed_here() {
     owner="$(readlink -f "$INSTALL_LINK")"
     [[ ! -e "$INSTALL_LINK" || "$owner" == "$FOLDER"/* ]] ||
         die "$APP_NAME runs from another folder ($owner). Use ./app there."
+    [[ ! -L "$INSTALL_LINK" || -e "$INSTALL_LINK" ]] ||
+        die "this folder was moved. Run ./app install first, then ./app schedule on"
 }
 
 # While a restore or update is replacing the data, this note exists. If the work is
 # cut off, the note stays, and nothing starts or backs up half-finished data.
 data_unfinished() {   # data_unfinished restore|update [what to do about it]
-    say "the last $1 did not finish, so the data is incomplete. ${2:-Run: ./app restore}" > "$STATUS/unfinished"
+    say "the last $1 did not finish, so the data is incomplete. ${2:-$(restore_advice)}" > "$STATUS/unfinished"
 }
-data_complete() { rm -f -- "$STATUS/unfinished"; }
+restore_advice() {   # RESTORING and NEW_BACKUP are set by cmd_restore
+    say "Run: ./app restore ${RESTORING:-}"
+    [[ -z "${NEW_BACKUP:-}" ]] || say "The data from before that restore is in backups/$NEW_BACKUP"
+}
+data_complete() { sync; rm -f -- "$STATUS/unfinished"; }   # sync: really on disk, in case the power fails
 require_complete_data() {
     [[ ! -e "$STATUS/unfinished" ]] || die "$(cat "$STATUS/unfinished")"
 }
+
+# "./app status" shows how to undo an update until the app is known to work again.
+update_started()  { say "the last update did not finish. $1" > "$STATUS/update-unfinished"; }
+update_finished() { rm -f -- "$STATUS/update-unfinished"; }
 
 # Just after the computer starts, give the app up to 5 minutes to start as well.
 wait_after_boot() {
@@ -90,7 +100,8 @@ check_files() { (cd "$1" && sha256sum --check --quiet SHA256SUMS); }
 # Reads the whole tar file, and checks every SQLite database inside it, except those
 # listed in SKIP_CHECK in settings.conf.
 check_tar() {   # check_tar <file>; prints a description in a few words
-    SKIP_CHECK="${SKIP_CHECK:-}" python3 - "$@" <<'PY'
+    # Not in /tmp, which is often in memory and too small for a large database.
+    TMPDIR="$STATUS" SKIP_CHECK="${SKIP_CHECK:-}" python3 - "$@" <<'PY'
 import fnmatch, os, shutil, sqlite3, sys, tarfile, tempfile
 
 def check(path):
@@ -115,7 +126,7 @@ try:
                 continue
             if any(fnmatch.fnmatch(name.removeprefix("./"), pattern) for pattern in skip):
                 continue
-            with tempfile.TemporaryDirectory() as folder:
+            with tempfile.TemporaryDirectory(prefix="download-") as folder:
                 for end in ("", "-wal", "-journal"):   # these hold unfinished changes
                     if name + end in members:
                         with open(os.path.join(folder, "db" + end), "wb") as copy:
@@ -156,6 +167,7 @@ make_local_backup() {   # make_local_backup [label]; sets NEW_BACKUP
         say "Contents: $summary"
     } > "$work/info.txt"
     (cd "$work" && sha256sum -- * > SHA256SUMS) || die "could not write checksums"
+    sync   # really on disk, in case the power fails
     mv -- "$work" "$BACKUPS/$NEW_BACKUP" || die "could not finish the backup"
     say "Local backup OK: backups/$NEW_BACKUP ($summary)"
 }
@@ -211,11 +223,13 @@ clear_old_locks() { restic unlock --quiet >/dev/null || die "cannot reach the cl
 
 # The whole folder is uploaded, except the keys that unlock the upload itself.
 upload_to_cloud() {
+    local folder
+    folder="$(sed 's/[][*?\\]/\\&/g' <<<"$FOLDER")"   # restic reads these characters as patterns
     load_cloud_settings
     clear_old_locks
     (cd "$FOLDER" && restic backup --quiet --tag "$CLOUD_TAG" \
-        --exclude "$FOLDER/.restic-env" --exclude "$STATUS" \
-        --exclude "$BACKUPS/.unfinished-*" .) || die "cloud upload failed"
+        --exclude "$folder/.restic-env" --exclude "$folder/.status" \
+        --exclude "$folder/backups/.unfinished-*" .) || die "cloud upload failed"
     restic forget --quiet --tag "$CLOUD_TAG" --group-by '' --prune \
         --keep-within "${KEEP_ALL_DAYS}d" --keep-daily "$KEEP_DAILY" \
         --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" \
@@ -253,6 +267,27 @@ turn_off() {   # turn_off <name>.timer; does nothing for other files
     systemctl --user disable --quiet "$1"
     systemctl --user reset-failed "$1" 2>/dev/null
     return 0
+}
+
+# ---- Container files ------------------------------------------------------
+
+# unit_value <setting> <file>; Podman ignores spaces at the end of a line, so this does too.
+unit_value() { sed -n "s/[[:space:]]*\$//; s/^$1=//p" "$2"; }
+
+# A test must start the app the way it really runs. So it stops on any container setting
+# that is not harmless, not used by app_try, and not named here.
+require_known_settings() {   # require_known_settings <app folder> [setting that app_try uses]...
+    local folder="$1" names='ContainerName|Image|PublishPort|LogDriver|StopTimeout|Health[A-Za-z]*' lines extra
+    shift
+    (( $# == 0 )) || names+="$(printf '|%s' "$@")"
+    ! compgen -G "$folder/system/container/*.d" >/dev/null ||
+        die "the test does not read the extra files in system/container/*.d. Put their settings in the .container file"
+    lines="$(awk '/^[[:space:]]*\[/ { on = /\[Container\]/; next } on { sub(/[[:space:]]+$/, ""); print }' \
+        "$folder"/system/container/*.container)"
+    extra="$(grep -vE "^(\$|[#;]|EnvironmentFile=\.\./\.\./\.env\$|Volume=[^:]*:[^:]*\$|($names)=)" <<<"$lines")"
+    (( $? < 2 )) || die "could not check the settings in system/container/"
+    [[ -z "$extra" ]] || die "app_try in system/app.sh does not use these settings yet: $extra"
+    [[ "$(grep -c '^Volume=' <<<"$lines")" == 1 ]] || die "app_try in system/app.sh handles exactly one volume"
 }
 
 # ---- Tests ----------------------------------------------------------------
