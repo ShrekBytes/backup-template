@@ -51,6 +51,11 @@ require_installed_here() {
         die "this folder was moved. Run ./app install first, then ./app schedule on"
 }
 
+# Without this, stopping would hit another app that has the same name.
+require_installed() {   # require_installed [what else to do]
+    [[ -e "$INSTALL_LINK" ]] || die "$APP_NAME is not installed from this folder. ${1:-Run ./app install first}"
+}
+
 # While a restore or update is replacing the data, this note exists. If the work is
 # cut off, the note stays, and nothing starts or backs up half-finished data.
 data_unfinished() {   # data_unfinished restore|update [what to do about it]

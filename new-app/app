@@ -144,6 +144,7 @@ cmd_start() {
 
 cmd_stop() {
     require_installed_here
+    require_installed
     app_make_way
     take_lock
     rm -f -- "$STATUS/paused"   # stopped on purpose, so a backup must not start it
@@ -155,7 +156,7 @@ cmd_restart() { cmd_stop >/dev/null && cmd_start; }
 cmd_update() {
     require_installed_here
     require_complete_data
-    [[ -e "$INSTALL_LINK" ]] || die "$APP_NAME is not installed. Run ./app install first"
+    require_installed
     forget_solved_update   # or a failed update now would show the steps of an older one
     take_lock
     app_update "$@"
@@ -333,6 +334,7 @@ cmd_install() {
 cmd_uninstall() {
     local file
     require_installed_here
+    require_installed "To turn off its backups, run: ./app schedule off"
     app_make_way
     take_lock
     app_uninstall
