@@ -144,7 +144,6 @@ cmd_start() {
 
 cmd_stop() {
     require_installed_here
-    app_make_way
     take_lock
     rm -f -- "$STATUS/paused"   # stopped on purpose, so a backup must not start it
     app_stop && say "$APP_NAME is stopped. Start it with: ./app start"
@@ -205,7 +204,6 @@ cmd_restore() {
         esac
     done
     require_installed_here
-    app_make_way
     take_lock
 
     # Safety copies are not used by default, or restoring twice would undo itself.
@@ -333,7 +331,8 @@ cmd_install() {
 cmd_uninstall() {
     local file
     require_installed_here
-    app_make_way
+    # Or this would stop another app with the same name.
+    [[ -e "$INSTALL_LINK" ]] || die "$APP_NAME is not installed from this folder"
     take_lock
     app_uninstall
     for file in "$FOLDER"/system/timers/*; do

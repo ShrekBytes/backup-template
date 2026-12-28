@@ -36,10 +36,6 @@ take_lock() {
     flock -w 900 9 || die "another job on this app is still running"
 }
 
-# Stops an automatic start that is in progress, so that you do not have to wait for
-# it. Only for apps that have one; those replace this function in system/app.sh.
-app_make_way() { :; }
-
 # An old copy of the folder must not take over the running app.
 # INSTALL_LINK, set in system/app.sh, is a link that "./app install" makes.
 require_installed_here() {

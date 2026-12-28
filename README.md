@@ -8,7 +8,8 @@ It is made for apps with **one container that keeps all its data in one volume**
 with several containers or a separate database needs its own `system/app.sh` first: see
 "If the app does not fit" below.
 
-**Install first:** `podman`, `restic`, `python3` and `curl`.
+**Install first:** `podman` 5.3 or newer (check with `podman --version`; Ubuntu 24.04 and
+Linux Mint 22 have an older one), `restic`, `python3` and `curl`.
 
 ## If you are an AI assistant
 
@@ -181,8 +182,7 @@ files, and keys the app needs to read its data.
 
 Call `data_unfinished restore` (or `update`) before replacing data and `data_complete`
 after, unless the app replaces it in one step. In `app_try`, put `--label "$TEST_LABEL"`
-on everything you create, or it is not cleaned up. If something starts the app by itself,
-stop that in `app_make_way`, so that `./app stop` and `./app restore` need not wait for it.
+on everything you create, or it is not cleaned up.
 
 ## Licence
 

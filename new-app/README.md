@@ -5,7 +5,7 @@ TODO: one sentence on what it is for, and its address.
 It is one container, run by Podman as a normal user, not root.
 Source and releases: TODO
 
-**Needs:** `podman`, `restic`, `python3`, `curl`, and for the web address `cloudflared`.
+**Needs:** `podman` 5.3 or newer, `restic`, `python3`, `curl`, and for the web address `cloudflared`.
 
 **Lost data or a new computer? Go to [RESTORE.md](RESTORE.md).**
 
@@ -66,7 +66,9 @@ the backup from just before the update. Anything entered since then is lost:
 ./app restore <name>
 ```
 
-Use the `_pre-update` backup from before the bad update, not the newest one.
+Use the `_pre-update` backup from before the bad update, not the newest one. The first
+command may fail, because many old versions refuse newer data. Then ignore the steps it
+shows, which lead back to the bad version, and continue with the next command.
 
 ## Web address
 
