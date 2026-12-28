@@ -14,6 +14,8 @@ Volume=myapp-data.volume:/data
 # Only this computer can reach it: 127.0.0.1:<free port here>:<the app's own port>
 PublishPort=127.0.0.1:8000:80
 LogDriver=journald
+# Seconds the app gets to save its work and close. Keep TimeoutStopSec below higher.
+StopTimeout=25
 
 [Service]
 Restart=always

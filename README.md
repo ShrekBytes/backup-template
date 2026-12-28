@@ -109,9 +109,9 @@ healthy, not just a page that always answers. The scripts open it on the first p
 `system/container/` and wait 90 seconds at most. A redirect counts as healthy.
 
 Put settings in `.env`, not in the `.container` file. If something must go there
-(`User=`, `Exec=`), add it to `app_try` as well; the test stops with a message until you
-do. Check yourself that the volume covers every folder where the app keeps data: anything
-outside it is not backed up.
+(`User=`, `Exec=`), add it to `app_try` as well; the test stops on any setting it does
+not know. Check yourself that the volume covers every folder where the app keeps data:
+anything outside it is not backed up.
 
 **4. Create `.env`** with the app's settings, one `NAME=value` per line and no
 quotes, then `chmod 600 .env`. It must exist, even if it is empty. For new passwords use
@@ -179,6 +179,11 @@ the database's own backup tool in `app_dump`, and load the result in `app_load`
 the files of a running database. Also copy what the database does not contain: uploaded
 files, and keys the app needs to read its data.
 
-Call `data_unfinished` before replacing data and `data_complete` after, unless the app
-replaces it in one step. In `app_try`, put `--label "$TEST_LABEL"` on everything you
-create, or it is not cleaned up.
+Call `data_unfinished restore` (or `update`) before replacing data and `data_complete`
+after, unless the app replaces it in one step. In `app_try`, put `--label "$TEST_LABEL"`
+on everything you create, or it is not cleaned up. If something starts the app by itself,
+stop that in `app_make_way`, so that `./app stop` and `./app restore` need not wait for it.
+
+## Licence
+
+GPL-3.0, see [LICENSE](LICENSE).

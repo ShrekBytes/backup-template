@@ -124,7 +124,7 @@ fill_volume() {   # fill_volume <volume> <folder with a backup>
 }
 
 app_load() {     # replace the live data with the backup in folder $1
-    data_unfinished
+    data_unfinished restore
     app_stop 2>/dev/null
     # Unlinked while loading, so a power cut cannot start it with half its data.
     rm -f -- "$INSTALL_LINK"
@@ -139,12 +139,13 @@ app_load() {     # replace the live data with the backup in folder $1
 
 # Load backup $1 into a throwaway copy of the app described by folder $2, and
 # check that it really starts. The copy has no network and is always deleted.
-# It knows only the image, .env and one data volume. Anything else that the app
-# needs from the .container file must be added here too.
+# It uses only the image, .env and one data volume. The other settings allowed below
+# make no difference to the test. It stops on any setting not listed: add what that
+# setting does to "podman run", then add its name to the list.
 app_try() {
     local name="$CONTAINER-test-$$" rc=1 extra
-    extra="$(sed '/^\[Service\]/,$d' "$2"/system/container/*.container |
-        grep -E '^(Entrypoint|Environment|Exec|Group|Mount|PodmanArgs|Secret|Tmpfs|User|UserNS)=')"
+    extra="$(sed -n '/^\[Container\]/,/^\[/p' "$2"/system/container/*.container |
+        grep -vE '^([[:space:]]*$|[#;[]|EnvironmentFile=\.\./\.\./\.env$|Volume=[^:]*:[^:]*$|(ContainerName|Image|PublishPort|LogDriver|StopTimeout|Health[A-Za-z]*)=)')"
     [[ -z "$extra" ]] || die "app_try in system/app.sh does not use these settings yet: $extra"
     [[ "$(grep -c '^Volume=' "$2"/system/container/*.container)" == 1 ]] ||
         die "app_try in system/app.sh handles exactly one volume"

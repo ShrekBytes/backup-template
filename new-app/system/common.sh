@@ -36,6 +36,10 @@ take_lock() {
     flock -w 900 9 || die "another job on this app is still running"
 }
 
+# Stops an automatic start that is in progress, so that you do not have to wait for
+# it. Only for apps that have one; those replace this function in system/app.sh.
+app_make_way() { :; }
+
 # An old copy of the folder must not take over the running app.
 # INSTALL_LINK, set in system/app.sh, is a link that "./app install" makes.
 require_installed_here() {
@@ -45,10 +49,10 @@ require_installed_here() {
         die "$APP_NAME runs from another folder ($owner). Use ./app there."
 }
 
-# While a restore is replacing the data, this note exists. If the work is cut off,
-# the note stays, and nothing starts or backs up half-finished data.
-data_unfinished() {
-    say "the last restore did not finish, so the data is incomplete. Run: ./app restore" > "$STATUS/unfinished"
+# While a restore or update is replacing the data, this note exists. If the work is
+# cut off, the note stays, and nothing starts or backs up half-finished data.
+data_unfinished() {   # data_unfinished restore|update [what to do about it]
+    say "the last $1 did not finish, so the data is incomplete. ${2:-Run: ./app restore}" > "$STATUS/unfinished"
 }
 data_complete() { rm -f -- "$STATUS/unfinished"; }
 require_complete_data() {

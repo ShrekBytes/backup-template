@@ -23,8 +23,8 @@ Run the commands on this page in `bash`; other shells, such as fish, may refuse 
 All current data is replaced. It is saved first as a backup ending in
 `_pre-restore`, so you can go back.
 
-If a restore is cut off, for example by a power cut, the app refuses to
-start or back up incomplete data. Run `./app restore` again.
+If a restore or update is cut off, for example by a power cut, the app may refuse to
+start or back up incomplete data. Follow the steps that `./app status` shows.
 
 If the app is too broken to save first, add `--skip-safety-copy`.
 
