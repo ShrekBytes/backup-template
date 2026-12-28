@@ -8,8 +8,7 @@ It is made for apps with **one container that keeps all its data in one volume**
 with several containers or a separate database needs its own `system/app.sh` first: see
 "If the app does not fit" below.
 
-**Install first:** `podman` 5.3 or newer (check with `podman --version`; Ubuntu 24.04 and
-Linux Mint 22 have an older one), `restic`, `python3` and `curl`.
+**Install first:** `podman` 5.3 or newer, `restic`, `python3` and `curl`.
 
 ## If you are an AI assistant
 
