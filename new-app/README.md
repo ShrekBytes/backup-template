@@ -57,6 +57,17 @@ Read the release notes first, then:
 This downloads that version, backs up and restarts the app. If it fails or is cut off,
 `./app status` shows how to go back.
 
+If an update works at first but turns out to be bad, go back to the old version and load
+the backup from just before the update. Anything entered since then is lost:
+
+```sh
+./app update <old version>
+./app list                          # find the name that ends in _pre-update
+./app restore <name>
+```
+
+Use the `_pre-update` backup from before the bad update, not the newest one.
+
 ## Web address
 
 The app only listens on this computer. Cloudflare Tunnel makes it public. One tunnel

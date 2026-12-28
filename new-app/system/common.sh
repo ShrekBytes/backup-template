@@ -80,11 +80,32 @@ update_started() {   # update_started <steps>; sets GO_BACK to the steps that co
 }
 update_finished() { rm -f -- "$STATUS/update-unfinished"; }
 
-# The app works again, so going back would only lose newer data. Not while a job is busy.
+# If the app works again, going back would only lose newer data. It must also run the
+# version that is set now, not one from before or after a half-done update.
+check_update() {
+    [[ -e "$STATUS/update-unfinished" ]] || return 0
+    ! { app_is_running && app_is_current; } || update_finished
+}
+
+# The same, but not while another job is busy.
 forget_solved_update() {
     [[ -e "$STATUS/update-unfinished" && ! -e "$STATUS/unfinished" ]] || return 0
-    (exec 9>"$STATUS/lock"; flock -n 9 && app_is_running && update_finished)
+    (exec 9>"$STATUS/lock"; flock -n 9 && check_update)
     return 0
+}
+
+runs_image() {   # runs_image <container> <image>; compares IDs, as names can differ
+    local id
+    id="$(podman image inspect --format '{{.Id}}' "$2" 2>/dev/null)"
+    [[ -n "$id" && "$(podman inspect --format '{{.Image}}' "$1" 2>/dev/null)" == "$id" ]]
+}
+
+# A bad version can answer for a moment and then crash, again and again.
+stays_up() {   # stays_up <container>
+    local format='{{.Id}} {{.State.StartedAt}} {{.State.Running}}' before
+    before="$(podman inspect --format "$format" "$1" 2>/dev/null)"
+    sleep 10
+    [[ "$before" == *true && "$(podman inspect --format "$format" "$1" 2>/dev/null)" == "$before" ]] && app_is_running
 }
 
 # Just after the computer starts, give the app up to 5 minutes to start as well.

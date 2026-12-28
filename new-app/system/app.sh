@@ -7,6 +7,7 @@
 #   app_start        start it and wait until it answers
 #   app_stop         stop it
 #   app_is_running   is it up and answering?
+#   app_is_current   does it run the version that is set now, and stay up?
 #   app_update VER   back up, then move to version VER
 #   app_dump DIR     copy all live data into DIR
 #   app_verify DIR   check that copy and describe it in a few words
@@ -71,6 +72,8 @@ app_start() {
 app_stop() { systemctl --user stop "$SERVICE"; }
 
 app_is_running() { is_answering "$CONTAINER"; }
+
+app_is_current() { runs_image "$CONTAINER" "$(image_of "$FOLDER")" && stays_up "$CONTAINER"; }
 
 # Asks from inside the container's own network, so it also works for the
 # throwaway copy in app_try, which has no connection to the outside.
@@ -184,11 +187,13 @@ app_update() {
   1. In system/container/$(basename "$UNIT_FILE"), set: Image=$old_image
   2. ./app restore $NEW_BACKUP"
 
+    # Stopped first: if this is cut off, the old version must not look like the new one.
+    app_stop || die "could not stop $APP_NAME, so it was not updated"
     # The digest pins the exact build, so it cannot change by itself.
     sed -i "s|^Image=.*|Image=$image@$digest|" "$UNIT_FILE"
     systemctl --user daemon-reload
-    systemctl --user restart "$SERVICE" 9>&-
-    if wait_until_answering; then
+    systemctl --user start "$SERVICE" 9>&-
+    if wait_until_answering && stays_up "$CONTAINER"; then
         update_finished
         say "$APP_NAME $version is running."
         return 0

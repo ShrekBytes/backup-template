@@ -139,7 +139,7 @@ cmd_start() {
     require_installed_here
     take_lock
     require_complete_data
-    app_start && rm -f -- "$STATUS/paused" && update_finished && say "$APP_NAME is running."
+    app_start && rm -f -- "$STATUS/paused" && check_update && say "$APP_NAME is running."
 }
 
 cmd_stop() {
@@ -152,7 +152,14 @@ cmd_stop() {
 
 cmd_restart() { cmd_stop >/dev/null && cmd_start; }
 
-cmd_update() { require_installed_here; take_lock; app_update "$@"; }
+cmd_update() {
+    require_installed_here
+    require_complete_data
+    [[ -e "$INSTALL_LINK" ]] || die "$APP_NAME is not installed. Run ./app install first"
+    forget_solved_update   # or a failed update now would show the steps of an older one
+    take_lock
+    app_update "$@"
+}
 
 cmd_backup() {
     check_label "${1:-}"
@@ -161,7 +168,7 @@ cmd_backup() {
     wait_after_boot
     take_lock
     do_backup "$@"
-    ! app_is_running || update_finished
+    check_update
 }
 
 do_backup() {   # also used by app_update, which already holds the lock
@@ -292,7 +299,7 @@ cmd_schedule() {
     if cloud_ready; then
         load_cloud_settings
         host=$(last_cloud_computer) ||
-            confirm "The cloud backup cannot be reached, so check yourself that no other computer still backs up to it."
+            confirm "The cloud has no backup yet, or cannot be reached. Make sure that no other computer still backs up to it."
         [[ -z "$host" || "$host" == "$HOSTNAME" ]] ||
             confirm "The last cloud backup came from another computer ($host). Turn its schedule off first."
     fi
